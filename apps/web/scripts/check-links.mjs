@@ -15,6 +15,7 @@ import https from 'node:https'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import {
   ACCEPT_LANGUAGE_VARIANTS,
   acceptLanguagePaths,
@@ -322,6 +323,7 @@ async function checkGraph({ graph, send, config, i18n, locales, appUrl, language
     locales,
     config,
     i18n,
+    privatePaths: i18n ? localizedPrivatePaths(i18n) : [],
   })
   const findings = await checkLanguageRequests({
     origin,

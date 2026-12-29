@@ -14,6 +14,7 @@ import {
   sameSiteLocales,
 } from './metadata.ts'
 import { publicPages } from './pages.ts'
+import { PRIVATE_PATHS, privatePathConflict } from './private-paths.ts'
 import {
   articleData,
   faqData,
@@ -130,11 +131,32 @@ describe('公开页面 SEO（4.1–4.3）', () => {
   })
 
   it('私有路径禁止索引，公开页面保持可索引', () => {
-    for (const path of ['/app', '/app/me/chat', '/account', '/admin', '/api/health']) {
+    for (const path of [
+      '/app',
+      '/app/me/chat',
+      '/account',
+      '/admin',
+      '/api/health',
+      '/login',
+      '/verify-email',
+    ]) {
       expect(privateMeta(path)).toContainEqual({ name: 'robots', content: 'noindex, nofollow' })
     }
-    for (const path of ['/', '/pricing', '/blog/published', '/legal/terms', '/docs/guide'])
+    for (const path of [
+      '/',
+      '/pricing',
+      '/blog/published',
+      '/legal/terms',
+      '/docs/guide',
+      '/login-tips',
+    ])
       expect(privateMeta(path)).toEqual([])
+  })
+
+  it('私有路径写法正确；Disallow 按开头匹配，没有把公开页一起禁掉', () => {
+    for (const path of PRIVATE_PATHS) expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
+    // 不通过多半是 private-paths.project.ts 里的路径与某个公开页开头相同；构建时 validateSeoPages 用同一个判断报错
+    expect(pages.filter(({ path }) => privatePathConflict(path, PRIVATE_PATHS))).toEqual([])
   })
 
   it('llms.txt 只列默认语言的公开页面，链接都指向本站', () => {
@@ -290,6 +312,19 @@ describe('公开页面 SEO（4.1–4.3）', () => {
       `Sitemap: ${origin}/sitemap-gallery.xml`,
       `Sitemap: ${origin}/sitemap-extra.xml`,
     ])
+  })
+
+  it('Organization 只在填了官方主页时输出 sameAs', () => {
+    const app = templateConfig.app as { sameAs: readonly string[] }
+    const before = app.sameAs
+    try {
+      app.sameAs = []
+      expect(organizationData(origin)).not.toHaveProperty('sameAs')
+      app.sameAs = ['https://github.com/acme']
+      expect(organizationData(origin)).toMatchObject({ sameAs: ['https://github.com/acme'] })
+    } finally {
+      app.sameAs = before
+    }
   })
 
   it('分享页与分享卡片：robots 放行，站点地图与 llms.txt 不收录', () => {

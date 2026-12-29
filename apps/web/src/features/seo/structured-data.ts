@@ -5,12 +5,15 @@ import { absoluteUrl, fallbackSourceLocale, localizedPath, ogImagePath } from '.
 
 const context = 'https://schema.org'
 export function organizationData(appUrl: string) {
+  const { name, sameAs } = templateConfig.app
   return {
     '@context': context,
     '@type': 'Organization',
     '@id': absoluteUrl(appUrl, '/#organization'),
-    name: templateConfig.app.name,
+    name,
     url: appUrl,
+    // 官方社媒、GitHub 等主页（template.config.ts 的 app.sameAs）；没填就不输出
+    ...(sameAs.length > 0 ? { sameAs } : {}),
   }
 }
 export function websiteData(appUrl: string) {

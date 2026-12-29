@@ -13,27 +13,8 @@ import {
   prerenderedPricingPages,
   routePath,
 } from '../src/features/marketing/prerender.ts'
+import { decodeEntities, findVisibleAmount } from './visible-amount.mjs'
 
-/**
- * 与英文单词、人名或常见缩写同形的币种代码（TOP 10、ALL 50 states、PHP 8）：带两位小数才算金额。
- * 旁边有货币符号的由符号那一支拦下。
- */
-export const AMBIGUOUS_CODES =
-  'ALL AMD ANG ARS BAM BOB CAD COP CUP DOP ERN GEL GIP INR LAK MAD MOP MRU NAD PEN PHP RON RSD RUB SAR SDG SHP SOS SSP STD STN TOP TRY XPF YER ZAR'.split(
-    ' ',
-  )
-const CODES = [...Intl.supportedValuesOf('currency'), 'RMB']
-  .filter((code) => !AMBIGUOUS_CODES.includes(code))
-  .join('|')
-const AMBIGUOUS = `(?:${AMBIGUOUS_CODES.join('|')})`
-const DECIMAL = '\\d[\\d.,]*[.,]\\d{2}(?!\\d)'
-const PREFIX = `\\p{Sc}|(?<!\\p{L})(?:${CODES}|kr\\.?|Rp|Rs\\.?|Fr\\.?)`
-const SUFFIX = `\\p{Sc}|元|円|원|(?:${CODES}|kr|zł|Kč|Ft|lei|лв)(?!\\p{L})`
-const VISIBLE_AMOUNT = new RegExp(
-  `(?:${PREFIX})\\s*\\d[\\d.,]*|\\d(?:[\\d.,\\s]*\\d)?\\s*(?:${SUFFIX})` +
-    `|(?<!\\p{L})${AMBIGUOUS}\\s*${DECIMAL}|(?<![\\d.,])${DECIMAL}\\s*${AMBIGUOUS}(?!\\p{L})`,
-  'u',
-)
 /** 水合脚本里的目录字段：金额与可买状态 */
 const CATALOG_DATA = /["']?\b(?:amount|available)["']?\s*:\s*(?:-?\d|!0|!1|true|false)/
 const HYDRATION = /\$_TSR|\$R\b/
@@ -46,14 +27,6 @@ const OFFER_MARKUP =
 
 /** 标签上明确写着可以购买；加载态不知道能不能买，任何位置都不该有 */
 const AVAILABLE_MARKUP = /<[a-z][^<>]*\sdata-available\s*=\s*["']?true\b/i
-
-const ENTITIES = { nbsp: ' ', amp: '&', dollar: '$', euro: '€', pound: '£', yen: '¥', cent: '¢' }
-const decodeEntities = (text) =>
-  text.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (whole, decimal, hex, name) => {
-    const code = decimal ? Number(decimal) : hex ? Number.parseInt(hex, 16) : undefined
-    if (code !== undefined) return code <= 0x10ffff ? String.fromCodePoint(code) : whole
-    return ENTITIES[name.toLowerCase()] ?? whole
-  })
 
 const withoutScripts = (html) =>
   html
@@ -77,8 +50,8 @@ export function pricingHtmlProblems(html) {
   if (states.length === 0) problems.push('目录区没有 data-pricing-state 标记，无法确认是加载态')
   const wrong = states.find((state) => state !== 'loading')
   if (wrong !== undefined) problems.push(`目录区不是加载态（data-pricing-state="${wrong}"）`)
-  const amount = VISIBLE_AMOUNT.exec(decodeEntities(markup.replace(/<[^>]*>/g, ' ')))
-  if (amount) problems.push(`页面文字里有金额「${amount[0].trim()}」`)
+  const amount = findVisibleAmount(decodeEntities(markup.replace(/<[^>]*>/g, ' ')))
+  if (amount) problems.push(`页面文字里有金额「${amount}」`)
   if (AVAILABLE_MARKUP.test(markup)) problems.push('标签上写着可以购买（data-available="true"）')
   const data = CATALOG_DATA.exec(scripts.filter((script) => HYDRATION.test(script)).join('\n'))
   if (data) problems.push(`水合数据里有套餐目录「${data[0]}」`)

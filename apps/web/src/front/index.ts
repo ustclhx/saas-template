@@ -3,6 +3,7 @@
 // 不维护动态路径清单：查不到静态文件的都转发。保持轻量，不从 @saas/config 等包的根入口导入。
 import { createCloudflareRequestMetadata } from '@saas/platform/cloudflare/request-metadata'
 import { withLogContext } from '@saas/shared/log'
+import { isPrivateRoute } from '../features/seo/private-paths.ts'
 import {
   type FrontSecurity,
   withSecurityHeaders,
@@ -70,7 +71,13 @@ async function respond(
   env: ProjectFrontEnv,
   requestId: string,
 ): Promise<{ response: Response; toMain: boolean }> {
-  const security = { ...__FRONT_SECURITY__, https: new URL(request.url).protocol === 'https:' }
+  const { protocol, pathname } = new URL(request.url)
+  const { privatePaths, ...policy } = __FRONT_SECURITY__
+  const security = {
+    ...policy,
+    https: protocol === 'https:',
+    noindex: isPrivateRoute(pathname, privatePaths),
+  }
   let gated: ProjectGateResult
   try {
     // 静态目录与主 Worker 的顺序一致：不过闸门。到这里说明前置没有这个文件，或地址带转义（跳到规范地址）。

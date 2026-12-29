@@ -88,6 +88,8 @@ export function analyzeLinkGraph(input: {
   config: LinkingConfig
   /** 提供时按 xDefaultLocales 检查 x-default 的指向 */
   i18n?: { enabled?: boolean; locales: readonly string[]; defaultLocale: string } | undefined
+  /** 各语言前缀下的私有路径；站点地图里不能有以它们开头的地址 */
+  privatePaths?: readonly string[]
 }): LinkGraphResult
 export function countByRule(result: LinkGraphResult): {
   failures: Record<string, number>

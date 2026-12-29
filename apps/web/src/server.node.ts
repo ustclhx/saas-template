@@ -12,6 +12,7 @@ import { gateLocaleRequest } from './features/i18n/gate.ts'
 import { localizeRequest } from './features/i18n/request.server.ts'
 import { runPluginFetch } from './features/plugins/extensions.ts'
 import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
+import { isPrivateRoute, localizedPrivatePaths } from './features/seo/private-paths.ts'
 import { requestWebRuntime } from './node/request-runtime.ts'
 import nodePlugins from './plugins.node-server.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
@@ -29,6 +30,8 @@ import { templateConfig } from './server/template-config.ts'
 const startHandler = guardServerFnPath(
   createStartHandler((context) => renderPage(context, captureServerError)),
 )
+
+const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -78,8 +81,10 @@ export default {
           }),
       ),
     )
+    const { protocol, pathname } = new URL(request.url)
     const headers = withSecurityHeaders(response.headers, {
-      https: new URL(request.url).protocol === 'https:',
+      https: protocol === 'https:',
+      noindex: isPrivateRoute(pathname, PRIVATE_ROUTES),
       nonce,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, process.env)?.origin,
       clarity: Boolean(templateConfig.analytics.clarityProjectId.trim()),

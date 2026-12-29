@@ -438,6 +438,16 @@ for (const [file, initial, modifiedContent] of [
     'export const projectCriticalCssAllowRules = (defaults) => [...defaults, /x/]\n',
   ],
   [
+    'apps/web/src/features/seo/private-paths.project.ts',
+    'export const PROJECT_PRIVATE_PATHS = []\n',
+    "export const PROJECT_PRIVATE_PATHS = ['/buy']\n",
+  ],
+  [
+    'apps/web/scripts/geo-facts.project.mjs',
+    'export const PROJECT_GEO_FACTS = {}\n',
+    "export const PROJECT_GEO_FACTS = { '/': ['x'] }\n",
+  ],
+  [
     'apps/web/src/features/seo/pages.project.ts',
     'export function projectPages() {\n  return []\n}\n',
     "export function projectPages() {\n  return [{ path: '/tarot' }]\n}\n",

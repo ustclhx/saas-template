@@ -11,12 +11,14 @@ import {
   siteOfLocale,
   siteRouting,
 } from '../src/features/i18n/locale-url.ts'
+import { privatePathConflict } from '../src/features/seo/private-paths.ts'
 
 /** 失败级与警告级规则；报告按此顺序输出各规则命中数 */
 export const FAILURE_RULES = Object.freeze([
   'orphan',
   'dead-link',
   'link-to-noindex',
+  'private-indexable',
   'banned-anchor',
   'image-link-alt',
   'sister-nofollow',
@@ -392,6 +394,7 @@ function isAliasOfIndexable(target, indexable, internalHosts) {
  * - `targets`：所有站内链接目标的抓取结果，`Map<path, { url, status, canonical, robots }>`；
  * - `indexable`：站点地图中的路径集合；`homes`：各语言首页路径；
  * - `internalHosts`：本站 host 集合；`locales`：语言前缀（URL 首段，见 planLinkGraphs 的 `localePrefixes`）。
+ * - `privatePaths`：各语言前缀下的私有路径（features/seo/private-paths.ts）。
  * 返回失败与警告明细，以及链接图统计。
  */
 export function analyzeLinkGraph({
@@ -403,6 +406,7 @@ export function analyzeLinkGraph({
   locales = [],
   config,
   i18n,
+  privatePaths = [],
 }) {
   const failures = []
   const warnings = []
@@ -428,6 +432,16 @@ export function analyzeLinkGraph({
   const edges = new Map()
   const h1ByLocale = new Map()
   let linkCount = 0
+
+  for (const path of indexable) {
+    const conflict = privatePathConflict(path, privatePaths)
+    if (conflict)
+      fail(
+        'private-indexable',
+        path,
+        `站点地图列了以私有路径 ${conflict} 开头的地址，robots.txt 又禁止抓取：给页面改名，或改 private-paths.project.ts 的登记`,
+      )
+  }
 
   for (const page of pages) {
     const { parsed } = page
