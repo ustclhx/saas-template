@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { decodeMappings } from './check-home-bundle.mjs'
 
 export const DEMO_MARKER = 'saas-local-demo-artifact'
 
@@ -31,8 +32,14 @@ export function demoFiles(directory) {
 function isDemo(name, path) {
   const text = () => readFileSync(path, 'utf8')
   if (/\.(?:[cm]?js|html)$/.test(name)) return text().includes(DEMO_MARKER)
-  if (/\.[cm]?js\.map$/.test(name))
-    return JSON.parse(text()).sources.some((source) => DEMO_MODULE.test(source))
+  if (/\.[cm]?js\.map$/.test(name)) {
+    const { sources, mappings } = JSON.parse(text())
+    const demo = new Set(
+      sources.flatMap((source, index) => (DEMO_MODULE.test(source) ? index : [])),
+    )
+    // 被整段删掉的模块仍会列在 sources 里，要看有没有代码真的来自它
+    return demo.size > 0 && decodeMappings(mappings).some(([index]) => demo.has(index))
+  }
   if (name !== 'wrangler.json') return false
   const config = text()
   // 演示目录里的那份故意写成读不通的内容，带着标记
