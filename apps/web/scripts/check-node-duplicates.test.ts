@@ -18,7 +18,7 @@ function chunk(file: string, code: string, map?: object) {
   const path = join(dir, 'server', file)
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, code)
-  if (map) writeFileSync(`${path}.map`, JSON.stringify(map))
+  if (map) writeFileSync(`${path}.map`, JSON.stringify({ mappings: 'AAAA', ...map }))
 }
 const find = () => findDuplicateSources(join(dir, 'server'), dir)
 
@@ -44,15 +44,17 @@ describe('findDuplicateSources', () => {
     })
   })
 
-  it('只缺其中一份映射、或映射里没有源文件时，指出是哪个文件', () => {
+  it('只缺其中一份映射、或映射是空的时，指出是哪个文件', () => {
     chunk('application.mjs', CODE, { sources: [`../${SHARED}`] })
     chunk('_ssr/lazy.mjs', CODE)
     chunk('_ssr/empty.mjs', CODE, { sources: [] })
+    chunk('_ssr/unmapped.mjs', CODE, { sources: ['../../src/other.ts'], mappings: '' })
     expect(find()).toEqual({
       checked: 1,
       unverifiable: [
         { output: '_ssr/empty.mjs', reason: expect.any(String) },
         { output: '_ssr/lazy.mjs', reason: expect.any(String) },
+        { output: '_ssr/unmapped.mjs', reason: expect.any(String) },
       ],
       duplicates: [],
     })
@@ -74,7 +76,7 @@ describe('findDuplicateSources', () => {
 
   it('没有映射的纯转发与打包器运行时放行，混入其他代码就不放行', () => {
     const forward =
-      'import "./b.mjs";\nimport { a,\n  b } from "./b.mjs";\nexport { a, b as default };\n'
+      'import "./b.mjs";\nimport { a,\n  b } from "./b.mjs";\nexport { a, b as default };\nexport * as c from "./c.mjs";\n'
     chunk('forward.mjs', forward)
     chunk('_runtime.mjs', `import { createRequire } from "node:module";\n${VIRTUAL}export {};\n`)
     chunk('mixed.mjs', `${VIRTUAL}${forward}register();\n`)

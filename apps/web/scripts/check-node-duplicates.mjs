@@ -21,7 +21,7 @@ function isGenerated(code) {
     code
       .replace(/^\/\/#region \\0[\s\S]*?^\/\/#endregion$/gm, '')
       .replace(/^import (?:[^;"']*? from )?["'][^"']*["'];/gm, '')
-      .replace(/^export (?:\{[^}]*\}|\*)(?: from ["'][^"']*["'])?;/gm, '')
+      .replace(/^export (?:\{[^}]*\}|\*(?: as [\w$]+)?)(?: from ["'][^"']*["'])?;/gm, '')
       // 构建后注入的 Sentry 调试编号（scripts/sentry-node-maps.mjs）
       .replace(/^!function\(\)\{try\{.*_sentryDebugIds.*$/gm, '')
       .replace(/^\/\/.*$/gm, '')
@@ -40,9 +40,9 @@ export function findDuplicateSources(serverDir, repoRoot) {
     const output = relative(serverDir, path).replaceAll('\\', '/')
     if (output === BOOTSTRAP) return
     const map = existsSync(`${path}.map`) ? JSON.parse(readFileSync(`${path}.map`, 'utf8')) : null
-    if (!map?.sources?.length) {
+    if (!map?.sources?.length || !map.mappings) {
       if (!isGenerated(readFileSync(path, 'utf8')))
-        unverifiable.push({ output, reason: map ? 'source map 里没有源文件' : '缺少 source map' })
+        unverifiable.push({ output, reason: map ? 'source map 是空的' : '缺少 source map' })
       return
     }
     for (const [index, source] of map.sources.entries()) {
