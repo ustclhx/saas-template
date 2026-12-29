@@ -2,13 +2,11 @@ import { Button, DataTable, Input, Label } from '@saas/ui'
 import { createFileRoute, notFound, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { createKey, editKey, listKeys } from '../../../features/api-keys/functions.ts'
+import { KEY_NAME_PATTERN } from '../../../features/api-keys/name.ts'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { dataTableLabels } from '../../../features/i18n/table-labels.ts'
 import { isInternalError } from '../../../server/public-error.ts'
 import { templateConfig } from '../../../server/template-config.ts'
-
-/** 只含空白的名称服务端不收：由浏览器的表单校验先拦下并提示 */
-const NAME_PATTERN = '.*\\S.*'
 
 export const Route = createFileRoute('/app/$slug/api-keys')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -77,7 +75,7 @@ function ApiKeysPage() {
         }}
       >
         <Label htmlFor="key-name">名称</Label>
-        <Input id="key-name" name="name" required pattern={NAME_PATTERN} maxLength={80} />
+        <Input id="key-name" name="name" required pattern={KEY_NAME_PATTERN} maxLength={80} />
         <Label htmlFor="key-expires">过期时间（可选，本地时间）</Label>
         <Input id="key-expires" name="expires" type="datetime-local" />
         <Button disabled={pending} type="submit">
@@ -111,7 +109,7 @@ function ApiKeysPage() {
                   aria-label="密钥名称"
                   defaultValue={row.name ?? ''}
                   required
-                  pattern={NAME_PATTERN}
+                  pattern={KEY_NAME_PATTERN}
                   maxLength={80}
                 />
                 <Button disabled={pending} type="submit">

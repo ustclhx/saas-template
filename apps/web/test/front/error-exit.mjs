@@ -207,6 +207,14 @@ async function main() {
     for (const round of rounds) {
       await site?.stop()
       site = await start()
+      // 预热：新实例第一次动态请求要加载整个应用，较大的项目在本机要几十秒，不能算进下面的 15 秒。
+      // 不带会话调用同一个函数，不连数据库，也不产生要核对的事件
+      const warm = await fetch(site.url + account, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(90_000),
+        headers: rpc(site.url),
+      })
+      await warm.arrayBuffer()
       for (const exit of round) await check(...exit)
     }
     // 迟到的日志与事件

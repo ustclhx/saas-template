@@ -213,47 +213,44 @@ describe('Cloudflare capability adapters', () => {
     await expect(replay.do('submit', async () => null)).rejects.toBe(replayed)
   })
 
-  it('classifies a step failure before choosing what the engine stores, and restores it on replay', async () => {
+  it('classifies a step failure before choosing what the engine stores', async () => {
     const detail = 'fixture-detail'
     const databaseError = Object.assign(new Error(detail), {
       query: detail,
       params: [detail],
       cause: { code: '23505' },
     })
-    let stored = { name: '', message: '' }
-    const engine = (replaying: boolean) =>
-      createCloudflareWorkflowStep({
-        async do(_name: string, callback: () => Promise<unknown>) {
-          try {
-            if (!replaying) return await callback()
-          } catch (error) {
-            const { name, message } = error as Error
-            stored = { name, message }
-          }
-          throw Object.assign(new Error(stored.message), { name: stored.name })
-        },
-      } as unknown as CloudflareStep)
-    const attempt = (replaying: boolean, error: unknown) =>
-      engine(replaying)
+    const stored: Error[] = []
+    const step = createCloudflareWorkflowStep({
+      async do(_name: string, callback: () => Promise<unknown>) {
+        try {
+          return await callback()
+        } catch (error) {
+          stored.push(error as Error)
+          throw new Error((error as Error).message)
+        }
+      },
+    } as unknown as CloudflareStep)
+    const attempt = (error: unknown) =>
+      step
         .do('fixture', async () => {
           throw error
         })
         .catch((caught: unknown) => caught)
 
-    const stop = Object.assign(new NonRetryableError(detail, { cause: databaseError }), {
-      code: 'FIXTURE_STOP',
-    })
-    for (const replaying of [false, true]) {
-      const failure = await attempt(replaying, stop)
-      expect(failure).toBeInstanceOf(NonRetryableError)
-      expect(failure).toMatchObject({ code: 'FIXTURE_STOP', message: 'database_error 23505' })
-    }
-    expect(stored.name).toBe('NonRetryableError')
-    expect(stored.message).not.toContain(detail)
+    const failure = await attempt(
+      Object.assign(new NonRetryableError(detail, { cause: databaseError }), {
+        code: 'FIXTURE_STOP',
+      }),
+    )
+    expect(failure).toBeInstanceOf(NonRetryableError)
+    expect(failure).toMatchObject({ code: 'FIXTURE_STOP', message: 'database_error 23505' })
+    expect(stored[0]).toBeInstanceOf(CloudflareNonRetryableError)
+    expect(stored[0]?.message).toBe('database_error 23505')
 
-    expect(await attempt(false, databaseError)).not.toBeInstanceOf(NonRetryableError)
-    expect(stored.message).toBe('database_error 23505')
-    expect(stored.name).not.toBe('NonRetryableError')
+    expect(await attempt(databaseError)).not.toBeInstanceOf(NonRetryableError)
+    expect(stored[1]).not.toBeInstanceOf(CloudflareNonRetryableError)
+    expect(stored[1]?.message).toBe('database_error 23505')
   })
 
   it('keeps deployed UTC cron time and runs independent handlers even if one fails', async () => {

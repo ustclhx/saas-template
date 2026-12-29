@@ -81,20 +81,6 @@ export function createCloudflareWorkflow<P extends JsonValue, R extends JsonValu
   }
 }
 
-/** 引擎只保存 name 与 message：不可重试错误的业务码写在说明开头，重放时据此还原 */
-const CODED = /^\[([A-Z][A-Z0-9_]*)\] ([\s\S]*)$/
-
-function codeOf(error: Error): string | undefined {
-  return 'code' in error && typeof error.code === 'string' ? error.code : undefined
-}
-
-function nonRetryable(message: string, code: string | undefined, cause: unknown) {
-  return Object.assign(
-    new NonRetryableError(message, { cause }),
-    code === undefined ? {} : { code },
-  )
-}
-
 export function createCloudflareWorkflowStep(step: CloudflareStep): WorkflowStep {
   // Workers 的 Rpc.Serializable<JsonValue> 递归展开超过 TS 深度；此处只收窄 JSON 子集，
   // 不改变绑定调用或允许流/二进制跨步骤。保留 receiver，避免抽出原生方法丢失 this。
@@ -126,19 +112,16 @@ export function createCloudflareWorkflowStep(step: CloudflareStep): WorkflowStep
         // 先按原异常判断能否重试，再决定交给引擎保存的说明
         if (!(error instanceof NonRetryableError)) throw storedError(error)
         thrown = error
-        const message = storedMessage(error)
-        const code = codeOf(error)
-        throw new CloudflareNonRetryableError(
-          code && CODED.test(`[${code}] `) ? `[${code}] ${message}` : message,
-        )
+        throw new CloudflareNonRetryableError(storedMessage(error))
       }
     }
     return start(run).catch((rejection: unknown) => {
-      if (thrown) throw nonRetryable(storedMessage(thrown), codeOf(thrown), rejection)
-      // 重放时引擎不再执行回调：按保存的 name 与说明还原，其余拒绝原样传播。
-      if (!(rejection instanceof Error) || rejection.name !== 'NonRetryableError') throw rejection
-      const [, code, message] = CODED.exec(rejection.message) ?? []
-      throw nonRetryable(message ?? rejection.message, code, rejection)
+      // 重放时引擎可能不再执行回调，此时没有原错误可还原，按原拒绝传播。
+      if (!thrown) throw rejection
+      const restored = new NonRetryableError(storedMessage(thrown), { cause: rejection })
+      if ('code' in thrown && typeof thrown.code === 'string')
+        Object.assign(restored, { code: thrown.code })
+      throw restored
     }) as Promise<T>
   }
   function doStep<T extends JsonValue>(name: string, callback: () => Promise<T>): Promise<T>
