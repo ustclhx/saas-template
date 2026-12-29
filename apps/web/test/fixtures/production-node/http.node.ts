@@ -367,6 +367,13 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
   })
   expect(nativeGet.status).toBeGreaterThanOrEqual(300)
   expect(nativeGet.status).toBeLessThan(400)
+  // 函数地址不能作为登录后的去处；直接打开页面时带上原地址
+  expect(nativeGet.headers.get('location')).not.toContain('redirect=')
+  for (const path of ['/app/no-session/settings?from=mail', '/account']) {
+    const page = await fetch(`${base}${path}`, { redirect: 'manual' })
+    expect(page.status).toBe(307)
+    expect(page.headers.get('location')).toBe(`/login?redirect=${encodeURIComponent(path)}`)
+  }
   // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都由框架序列化返回，不被守卫改成 400；
   // 内容由统一出口（server/public-error.ts）换成固定错误，不含参数校验的细节。
   // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样不改动（单测覆盖）。

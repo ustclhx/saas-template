@@ -9,7 +9,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { authErrorMessage } from '../../features/auth/errors.ts'
-import { loginHref } from '../../features/auth/session-end.ts'
+import { loginHref } from '../../features/auth/login-href.ts'
 import { requiredUuid } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import {

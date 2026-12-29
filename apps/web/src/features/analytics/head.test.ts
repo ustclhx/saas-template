@@ -176,9 +176,17 @@ describe('Cloudflare 守门代码', () => {
       ['/login?redirect=%2Faccept-invitation%3Fid%3D1', true],
       ['/login?redirect=%252Faccept-invitation%253Fid%253D1', true],
       ['/login?redirect=%2Fzh%2Fs%2Fsample%2FT', true],
+      ['/login?redirect=%2Fapp%2Fdemo%2Fchat%2Fcontext%3Ftoken%3DT', true],
+      [
+        '/login?redirect=%2Fapp%2Fdemo%2Fbilling-return%3Fprovider%3Dstripe%26providerRef%3Dcs_1',
+        true,
+      ],
       ['/login?redirect=%2Fapp', false],
       ['/app/demo/chat/context?token=T', true],
       ['/app/demo/billing-return?provider=stripe&providerRef=cs_1', true],
+      ['/app/demo/billing-return?provider=paypal&subscription_id=I-1', true],
+      ['/app/demo/billing-return?provider=paypal&ba_token=BA-1', true],
+      ['/app/demo/billing-return?provider=paypal&canceled=true', false],
       ['/pricing?utm_source=x&id=1', false],
       ['/pricing?q=100%', false],
     ] as const) {

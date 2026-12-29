@@ -101,8 +101,8 @@ test('验证码登录：密码后停在第二步，输错有提示，通过后�
   const { email, totpURI } = await accountWithTwoFactor(page)
   await signOut(page)
 
-  // 未登录打开个人资料页会带着来源去登录页
-  await page.goto('/account')
+  // 未登录打开空间内页会带着来源去登录页，第二步通过后回到同一页同一节
+  await page.goto('/app/two-factor-return/settings?from=mail#members')
   await expect(page).toHaveURL(/\/login\?redirect=/)
   await enterPassword(page, email, page.url())
   await expect(page).toHaveURL(/\/login\?redirect=/)
@@ -117,7 +117,8 @@ test('验证码登录：密码后停在第二步，输错有提示，通过后�
 
   await codeInput(page).fill(authenticatorCode(totpURI))
   await submit(page)
-  await expect(page).toHaveURL(/\/account$/)
+  await expect(page).toHaveURL(/\/app\/two-factor-return\/settings\?from=mail#members$/)
+  await page.goto('/account')
   await expect(
     page.getByRole('region', { name: message('account_twofactor_heading') }),
   ).toContainText(message('account_twofactor_enabled'))

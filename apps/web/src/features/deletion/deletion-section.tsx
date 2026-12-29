@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import type { Locale } from '../../paraglide/runtime.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
-import { loginHref, redirectToLogin, sessionEndMessage } from '../auth/session-end.ts'
+import { loginHref, loginReturnHref } from '../auth/login-href.ts'
+import { redirectToLogin, sessionEndMessage } from '../auth/session-end.ts'
 import { useMountedRef } from '../auth/use-mounted.ts'
 import { forgetSignedIn } from '../i18n/home-locale.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
@@ -82,7 +83,7 @@ export function DeletionSection({
       const result = await signOutClient()
       if (!mounted.current) return
       if (result.error) throw new Error(result.error.message)
-      window.location.assign(loginHref(pageLocale, '/login?redirect=%2Faccount'))
+      window.location.assign(loginReturnHref(pageLocale, '/account'))
     } catch {
       if (!mounted.current) return
       setError(m.account_deletion_sign_out_failed({}, { locale: pageLocale }))
