@@ -291,14 +291,15 @@ test('404 重试的总时限：慢响应、读正文与网络重试都不能越�
         stop(signal.reason)
       })
     })
-  for (const [name, late] of [
+  for (const [name, late, path = '/icon.png'] of [
     ['慢响应', async (url, { signal }) => (await abortable(signal, 2_500), site(url))],
     [
       '响应头先到、正文很慢',
       async (_url, { signal }) => ({
         status: 200,
-        text: async () => (await abortable(signal, 2_500), 'icon'),
+        text: async () => (await abortable(signal, 2_500), home),
       }),
+      '/',
     ],
     // 不理会中止信号的响应：晚到的 200 也不能通过
     [
@@ -317,7 +318,7 @@ test('404 重试的总时限：慢响应、读正文与网络重试都不能越�
   ]) {
     let calls = 0
     const fetchImpl = async (url, init) => {
-      if (new URL(url).pathname !== '/icon.png') return site(url)
+      if (new URL(url).pathname !== path) return site(url)
       calls += 1
       return calls === 1 ? new Response('', { status: 404 }) : late(url, init)
     }
@@ -329,11 +330,50 @@ test('404 重试的总时限：慢响应、读正文与网络重试都不能越�
     )
     const elapsed = performance.now() - started
     assert.equal(problems.length, 1, name)
-    assert.match(problems[0], /^icon \/icon\.png: status (404|599)$/, name)
+    assert.match(problems[0], /^(icon \/icon\.png|\/): status (404|599)$/, name)
     assert.ok(elapsed < 2_000, `${name}：${elapsed} 毫秒才结束`)
     // 第一次 404 之后，时限内只够再试两次
     if (name === '网络一直不通') assert.ok(calls <= 3, `请求了 ${calls} 次`)
   }
+})
+
+test('已收到的 404、500 不因正文中断变成重试：时限为 0 时只请求一次，照原状态报告', async () => {
+  const home = page(goodHead.replace('/favicon.ico', '/icon.png'))
+  const site = siteFixture({ '/': [200, home], '/icon.png': [200, 'icon'] })
+  const broken = (status) =>
+    new Response(
+      new ReadableStream({ pull: (stream) => stream.error(new TypeError('terminated')) }),
+      { status },
+    )
+  const run = async (path, status, options) => {
+    let calls = 0
+    const fetchImpl = async (url) => {
+      if (new URL(url).pathname !== path) return site(url)
+      calls += 1
+      return calls === 1 ? broken(status) : site(url)
+    }
+    const problems = await isolationProblems({}, { retryDelayMs: 1, fetchImpl, ...options })
+    return { calls, problems }
+  }
+  for (const [path, label] of [
+    ['/icon.png', 'icon /icon.png'],
+    ['/favicon.ico', '/favicon.ico'],
+    ['/', '/'],
+    ['/robots.txt', 'robots.txt'],
+    ['/sitemap.xml', `sitemap ${SITE}/sitemap.xml`],
+  ])
+    for (const status of [404, 500])
+      assert.deepEqual(await run(path, status), {
+        calls: 1,
+        problems: [`${label}: status ${status}`],
+      })
+  // 时限内：404 照常重试，500 仍不重试
+  const wait = { missingTimeoutMs: 5_000 }
+  assert.deepEqual(await run('/', 404, wait), { calls: 2, problems: [] })
+  assert.deepEqual(await run('/', 500, wait), { calls: 1, problems: ['/: status 500'] })
+  // 只核对状态的图标不读正文；要用正文的 200 中断时按网络失败重试
+  assert.deepEqual(await run('/icon.png', 200), { calls: 1, problems: [] })
+  assert.deepEqual(await run('/', 200), { calls: 2, problems: [] })
 })
 
 test('site isolation requires this environment Plausible site and host', async () => {

@@ -164,6 +164,18 @@ async function frontSecretsLine({ target, environment, api }) {
   return `前置的密钥名称齐全（${secrets.join('、')}）`
 }
 
+/**
+ * wrangler 在该环境实际采用的名称与账号（4.146.0 源码 normalizeAndValidateEnvironment）：
+ * 环境段没写 name 时为「顶层 name-环境」；account_id 从顶层继承，空字符串等于没写。
+ */
+function effectiveWorker(config, environment) {
+  const section = config.env[environment]
+  return {
+    name: section.name ?? (config.name ? `${config.name}-${environment}` : undefined),
+    account_id: section.account_id || config.account_id,
+  }
+}
+
 /** jobs 的部署命令直接读解析后的配置，上传 dist/index.js（`wrangler deploy dist/index.js --config wrangler.deploy.json --env <环境>`）。返回问题列表。 */
 function jobsProblems(root, environment, checkAccount) {
   const path = (file) => join(root, 'apps', 'jobs', file)
@@ -174,14 +186,14 @@ function jobsProblems(root, environment, checkAccount) {
     path('wrangler.deploy.json'),
     'apps/jobs/wrangler.deploy.json，先运行 scripts/deploy/resources.mjs 解析部署资源',
   )
-  const section = config.env?.[environment]
-  if (!section)
+  if (!config.env?.[environment])
     return [...problems, `apps/jobs/wrangler.deploy.json 没有 env.${environment}，重新解析部署资源`]
-  // account_id 会从顶层继承
-  checkAccount({ account_id: section.account_id ?? config.account_id }, 'jobs 部署配置')
-  const expected = readConfig(root, JOBS_CONFIG)?.env?.[environment]?.name
-  if (!expected) problems.push(`${JOBS_CONFIG} 的 env.${environment} 没有写 name`)
-  else if (section.name !== expected)
+  const actual = effectiveWorker(config, environment)
+  checkAccount(actual, 'jobs 部署配置')
+  const source = readConfig(root, JOBS_CONFIG)
+  const expected = source?.env?.[environment] && effectiveWorker(source, environment).name
+  if (!expected) problems.push(`${JOBS_CONFIG} 没有 env.${environment}，或认不出它的程序名称`)
+  else if (actual.name !== expected)
     problems.push(`jobs 要部署到的 Worker 不是 ${expected}，重新解析部署资源`)
   return problems
 }

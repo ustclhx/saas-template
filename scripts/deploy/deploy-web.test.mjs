@@ -64,7 +64,8 @@ function checkout(
     limiter = false,
     limiterDist = {},
     jobs = {},
-    jobsAccount,
+    jobsTop = {},
+    jobsSource = { env: { production: { name: JOBS } } },
     jobsEntry = true,
     files = {},
   } = {},
@@ -107,12 +108,11 @@ function checkout(
     write('wrangler.front.jsonc', { name: 'web-front', env: { production: frontSection } })
     write(FRONT_DIST, { ...frontSection, ...frontDist })
   }
-  const jobsConfig = (section, account) => ({ ...account, env: { production: section } })
-  write('../jobs/wrangler.jsonc', jobsConfig({ name: JOBS }))
-  write(
-    '../jobs/wrangler.deploy.json',
-    jobsConfig({ name: JOBS, ...jobs }, jobsAccount && { account_id: jobsAccount }),
-  )
+  write('../jobs/wrangler.jsonc', jobsSource)
+  write('../jobs/wrangler.deploy.json', {
+    ...jobsTop,
+    env: { production: { name: JOBS, ...jobs } },
+  })
   if (jobsEntry) write('../jobs/dist/index.js', '')
   for (const [path, text] of Object.entries(files)) write(join('dist', path), text)
   return root
@@ -715,9 +715,19 @@ test('jobs 要上传的入口文件不在，或解析后的配置不是同一环
   for (const [options, pattern] of [
     [{ jobsEntry: false }, /找不到 jobs 要上传的 apps\/jobs\/dist\/index\.js，先构建 jobs/],
     [{ jobs: { name: 'acme-jobs-staging' } }, new RegExp(`jobs 要部署到的 Worker 不是 ${JOBS}`)],
+    // 环境段没写 name 时，实际部署到「顶层 name-环境」
+    [
+      { jobs: { name: undefined }, jobsTop: { name: 'other' } },
+      new RegExp(`jobs 要部署到的 Worker 不是 ${JOBS}`),
+    ],
     [{ jobs: { name: undefined } }, new RegExp(`jobs 要部署到的 Worker 不是 ${JOBS}`)],
-    [{ jobsAccount: other }, /jobs 部署配置写的 account_id 不是本次发布使用的账号/],
+    [{ jobsTop: { account_id: other } }, /jobs 部署配置写的 account_id 不是本次发布使用的账号/],
     [{ jobs: { account_id: other } }, /jobs 部署配置写的 account_id 不是本次发布使用的账号/],
+    // wrangler 忽略空字符串，改用顶层的账号
+    [
+      { jobs: { account_id: '' }, jobsTop: { account_id: other } },
+      /jobs 部署配置写的 account_id 不是本次发布使用的账号/,
+    ],
   ])
     for (const legacy of [false, true])
       for (const command of ['check-build', 'deploy']) {
@@ -735,9 +745,28 @@ test('jobs 要上传的入口文件不在，或解析后的配置不是同一环
   rmSync(config)
   const missing = await exec('check-build', root, world(daily()))
   assert.match(missing.output, /找不到 apps\/jobs\/wrangler\.deploy\.json/)
-  // 写了本次发布的账号照常通过
-  const same = checkout(t, { jobsAccount: CREDS.CLOUDFLARE_ACCOUNT_ID })
-  assert.equal((await exec('check-build', same, world(daily()))).code, 0)
+  // 写了本次发布的账号、两边都用默认名称、默认名称与显式名称相同：都通过
+  const own = CREDS.CLOUDFLARE_ACCOUNT_ID
+  const top = { name: 'acme-jobs' }
+  const implicit = { name: undefined }
+  for (const options of [
+    { jobsTop: { account_id: own } },
+    { jobs: { account_id: '' }, jobsTop: { account_id: own } },
+    { jobs: { account_id: own }, jobsTop: { account_id: other } },
+    { jobs: { account_id: '' }, jobsTop: { account_id: '' } },
+    { jobs: implicit, jobsTop: top },
+    { jobs: implicit, jobsTop: top, jobsSource: { ...top, env: { production: {} } } },
+    { jobsSource: { ...top, env: { production: {} } } },
+  ])
+    for (const legacy of [false, true]) {
+      const passed = await exec('check-build', checkout(t, { ...options, legacy }), world(daily()))
+      assert.equal(passed.code, 0, passed.output)
+    }
+  const unnamed = checkout(t, { jobsSource: { env: { production: {} } } })
+  assert.match(
+    (await exec('check-build', unnamed, world(daily()))).output,
+    /apps\/jobs\/wrangler\.jsonc 没有 env\.production，或认不出它的程序名称/,
+  )
 })
 
 test('首次切换要求主域健康：旧主 Worker 正常而经前置不通时停下', async (t) => {
