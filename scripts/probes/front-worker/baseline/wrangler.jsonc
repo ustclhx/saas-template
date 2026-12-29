@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../../apps/web/node_modules/wrangler/config-schema.json",
+  // 临时探针（README.md）：每个城市一个 Worker，不绑定数据库、KV、桶，不开日志。用完即删。
+  "name": "tmp-front-baseline-unused",
+  "main": "./worker.js",
+  "compatibility_date": "2026-10-01",
+  // 同账号的域名也走公网入口，和访客一样
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "observability": { "enabled": false },
+  "env": {
+    "tokyo": {
+      "name": "tmp-front-baseline-tokyo",
+      "workers_dev": true,
+      "preview_urls": false,
+      "placement": { "region": "aws:ap-northeast-1" }
+    },
+    "seoul": {
+      "name": "tmp-front-baseline-seoul",
+      "workers_dev": true,
+      "preview_urls": false,
+      "placement": { "region": "aws:ap-northeast-2" }
+    },
+    "frankfurt": {
+      "name": "tmp-front-baseline-frankfurt",
+      "workers_dev": true,
+      "preview_urls": false,
+      "placement": { "region": "aws:eu-central-1" }
+    }
+  }
+}
