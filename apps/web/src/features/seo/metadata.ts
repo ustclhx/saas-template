@@ -1,6 +1,7 @@
 import type { AnyRouteMatch } from '@tanstack/react-router'
 import { templateConfig } from '../../server/template-config.ts'
 import { localePath, pageXDefaultLocale } from '../i18n/locale-url.ts'
+import { PRICING_MODE } from '../marketing/pricing-mode.ts'
 import { homePageCopy } from './home-copy.ts'
 import { withBrand } from './page-title.ts'
 import { isUnderPath, PRIVATE_PATHS } from './private-paths.ts'
@@ -134,9 +135,17 @@ export function staticPage(path: string, locale: string): SeoPage {
   const zh = locale === 'zh'
   const copy: Record<string, [string, string]> = {
     '/': homePageCopy(locale),
-    '/pricing': zh
-      ? ['定价与套餐', '比较订阅套餐与积分包，选择适合你的 AI 工作空间。']
-      : ['Pricing and plans', 'Compare subscriptions and credit packs for your AI workspace.'],
+    '/pricing':
+      PRICING_MODE === 'preview'
+        ? zh
+          ? ['暂定价格', '各套餐的预计费用和包含内容。目前尚未开放购买，价格可能调整。']
+          : [
+              'Planned pricing',
+              'What each plan will cost and include. Not open for purchase yet; prices may change.',
+            ]
+        : zh
+          ? ['定价与套餐', '比较订阅套餐与积分包，选择适合你的 AI 工作空间。']
+          : ['Pricing and plans', 'Compare subscriptions and credit packs for your AI workspace.'],
     '/blog': zh
       ? ['博客', '阅读产品更新、实践指南与创作技巧。']
       : ['Blog', 'Product updates, practical guides and creation tips.'],

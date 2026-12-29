@@ -8,7 +8,7 @@ import { inspectPricingHtml } from './pricing-html.mjs'
  *
  * 用法：node scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交>。只读，可以随时单独运行。
  * 开始和结束各读一次健康接口：线上不是目标提交时，页面上的价格证明不了这次发布，直接判失败。
- * 要查哪些语言入口也由健康接口给出；它明确说没有定价页（计费关闭）才跳过，页面 404 一律算失败。
+ * 要查哪些语言入口、是收费还是只读的预告价格，也由健康接口给出；它明确说没有定价页才跳过，页面 404 一律算失败。
  * 每个入口最后打开的页面必须仍是它自己的语言；判断价格的规则与边界见 pricing-html.mjs。
  * 预发与生产流程在全部程序发布、健康检查与冒烟之后，用单独的任务运行它；自托管的同一检查在 deploy/selfhost/health.py。
  */
@@ -96,12 +96,12 @@ export async function checkPricingHtml({
       pages.every(({ path, lang }) => /^\/[a-z\d/-]*$/i.test(path) && /^[a-z\d-]+$/i.test(lang))
     return valid ? { pages } : { problem: '没有列出定价页地址' }
   }
-  const page = async ({ path, lang }, entries) => {
+  const page = async ({ path, lang, preview }, entries) => {
     const { body, status, problem, path: final } = await request(fetchImpl, baseUrl, path)
     if (problem) return { problem }
     if (status !== 200) return { problem: `返回 ${status}` }
     if (!sameEntry(final, path, entries)) return { problem: `跳转到了别的语言的页面 ${final}` }
-    return inspectPricingHtml(body, lang)
+    return inspectPricingHtml(body, lang, preview === true)
   }
 
   const start = await settle(health)
@@ -124,19 +124,26 @@ export async function checkPricingHtml({
     return {
       skipped:
         results.length === 0
-          ? '健康接口说明没有定价页（关闭了计费或营销页）'
+          ? '健康接口说明没有定价页（关闭了计费且没开预告价格，或关闭了营销页）'
           : '正式目录里还没有带价格的公开套餐',
     }
   // 各语言出自同一份目录：有的有价、有的是空的，就是有的入口没更新
   if (empty.length < results.length)
     problems.push(...empty.map(({ path }) => `${path}：目录是空的，别的语言有价格`))
-  return { pages: start.pages.map(({ path }) => path), problems }
+  const preview = start.pages.some((entry) => entry.preview === true)
+  return { pages: start.pages.map(({ path }) => path), problems, ...(preview && { preview }) }
 }
 
 /** 失败时告诉发布的人：现在是什么状态、差什么、怎么查、怎么只重跑这一步 */
-export function failureMessage(baseUrl, sha, { wrongVersion, problems = [] }, runId) {
+export function failureMessage(baseUrl, sha, { wrongVersion, problems = [], preview }, runId) {
   if (wrongVersion)
     return `${WRONG_VERSION}（${sha}）：这次没有核对到它的定价页，只重跑这一步没有用。`
+  if (preview)
+    return [
+      '新版本已经全部发布并在运行，不会自动退回；只是预告价格页没通过检查：',
+      ...problems.map((problem) => `  - ${problem}`),
+      '打不开的，先看网站能不能访问，恢复后只重跑这一步；内容不对的，改好预告价格（apps/web/src/features/marketing/pricing-preview.project.ts）或页面后要重新发布。',
+    ].join('\n')
   return [
     '新版本已经全部发布并在运行，不会自动退回；只是不执行脚本的访客和爬虫在定价页看不到价格：',
     ...problems.map((problem) => `  - ${problem}`),
@@ -158,12 +165,18 @@ if (isMain(import.meta.url)) {
   const result = await checkPricingHtml({ baseUrl, sha })
   if (result.skipped) console.log(`定价页价格检查：跳过，${result.skipped}`)
   else if (result.problems?.length === 0)
-    console.log(`定价页价格检查：通过，不执行脚本也看得到价格（${result.pages.join('、')}）`)
+    console.log(
+      `定价页价格检查：通过，不执行脚本也看得到${result.preview ? '预告价格，没有购买入口' : '价格'}（${result.pages.join('、')}）`,
+    )
   else {
     const message = failureMessage(baseUrl, sha, result, process.env.GITHUB_RUN_ID)
     // GitHub 的标注要写在一行里
     if (process.env.GITHUB_ACTIONS) {
-      const title = result.wrongVersion ? '线上不是目标版本' : '定价页看不到价格'
+      const title = result.wrongVersion
+        ? '线上不是目标版本'
+        : result.preview
+          ? '预告价格页没通过检查'
+          : '定价页看不到价格'
       console.log(`::error title=${title}::${message.replaceAll('\n', '%0A')}`)
     }
     console.error(message)

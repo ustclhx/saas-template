@@ -85,12 +85,14 @@ def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print
 # 由调用方交给 web 容器里的 Node 执行。流程与 scripts/deploy/check-pricing-html.mjs 相同，改一处时两边一起改。
 
 WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
+PREVIEW_FIX = '预告价格写在代码里：内容不对的，改好后要重新发布'
 
 
 def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fetch=curl, write=print):
     """不执行脚本，各语言定价页都要看得到价格；返回问题清单，空清单表示通过或已写明跳过。
 
-    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION。`inspect` 接收 HTML 与该入口的语言，
+    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION；只公开预告价格的站没通过时，末尾附 PREVIEW_FIX。
+    `inspect` 接收 HTML、该入口的语言与是不是预告价格（取自健康接口），
     返回 {}（通过）、{'empty': True} 或 {'problem': 原因}。"""
     left = attempts
 
@@ -120,13 +122,13 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
             return {'problem': '没有列出定价页地址'}
         return {'pages': pages}
 
-    def page(path, lang):
+    def page(path, lang, preview):
         response = fetch(base_url + path, 20, env, 4 * 1024 * 1024)
         if response is None:
             return {'problem': '打不开'}
         if response[0] != 200:
             return {'problem': f'返回 {response[0]}'}
-        return inspect(response[1], lang)
+        return inspect(response[1], lang, preview)
 
     start = settle(health)
     if 'wrong' in start:
@@ -136,7 +138,7 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
     results = {}
     for entry in start['pages']:
         left = max(left, 1)
-        results[entry['path']] = settle(lambda entry=entry: page(entry['path'], entry['lang']))
+        results[entry['path']] = settle(lambda entry=entry: page(entry['path'], entry['lang'], entry.get('preview') is True))
     left = max(left, 3)
     end = settle(health)
     if 'wrong' in end:
@@ -146,11 +148,13 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
         problems.append('/api/health：' + end['problem'])
     empty = [path for path, result in results.items() if result.get('empty')]
     if not problems and len(empty) == len(results):
-        reason = '正式目录里还没有带价格的公开套餐' if results else '健康接口说明没有定价页（关闭了计费或营销页）'
+        reason = '正式目录里还没有带价格的公开套餐' if results else '健康接口说明没有定价页（关闭了计费且没开预告价格，或关闭了营销页）'
         write(json.dumps({'event': 'selfhost.pricing.skipped', 'reason': reason}, ensure_ascii=False))
         return []
     if len(empty) < len(results):
         problems += [f'{path}：目录是空的，别的语言有价格' for path in empty]
     if not problems:
         write(json.dumps({'event': 'selfhost.pricing.ready'}))
+    elif any(entry.get('preview') is True for entry in start['pages']):
+        problems.append(PREVIEW_FIX)
     return problems

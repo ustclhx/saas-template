@@ -6,16 +6,17 @@ import {
 } from '@saas/platform/cloudflare'
 import { AppError } from '@saas/shared'
 import { prefixLocale } from '../../features/i18n/locale-url.ts'
+import { publicPricing } from '../../features/marketing/public-pricing.ts'
 import type { FrontVersion } from '../front-version.ts'
 import type { WebRuntime } from '../runtime.ts'
 import { templateConfig } from '../template-config.ts'
 
 /**
  * 定价页是每次请求都渲染的公开页面，不能因为别的功能缺绑定就打不开（public-site-availability）。
- * 环境校验失败时只有它继续渲染，其他动态路由与接口照常 500。
+ * 收费与预告价格两种都算。环境校验失败时只有它继续渲染，其他动态路由与接口照常 500。
  */
 export function isPricingPage(request: Request): boolean {
-  if (!templateConfig.billing.enabled || !['GET', 'HEAD'].includes(request.method)) return false
+  if (!publicPricing(templateConfig) || !['GET', 'HEAD'].includes(request.method)) return false
   const { enabled, locales } = templateConfig.i18n
   const segments = new URL(request.url).pathname.replace(/\/$/, '').split('/').slice(1)
   if (enabled && prefixLocale(segments[0] ?? '', locales)) segments.shift()

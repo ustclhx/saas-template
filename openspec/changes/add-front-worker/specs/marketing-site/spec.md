@@ -14,7 +14,7 @@
 - **THEN** HTML 里看得到全部公开套餐的价格（含收在切换里的年付价格），套餐结构化数据的金额与页面一致
 
 #### Scenario: 关闭计费
-- **WHEN** `billing.enabled=false`，访客打开定价页
+- **WHEN** `billing.enabled=false` 且没有打开预告价格，访客打开定价页
 - **THEN** 访客得到 404
 
 ### Requirement: 定价与实际套餐一致

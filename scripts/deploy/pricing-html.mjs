@@ -67,6 +67,8 @@ function visibleText(html) {
     .replace(/&amp;/gi, '&')
 }
 
+const LD_JSON = /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script\s*>/gi
+
 /** 结构化数据里的报价，按商品分组 */
 function products(html) {
   const found = []
@@ -85,9 +87,7 @@ function products(html) {
     }
     for (const item of Object.values(value)) collect(item, offers)
   }
-  for (const [, body] of html.matchAll(
-    /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script\s*>/gi,
-  )) {
+  for (const [, body] of html.matchAll(LD_JSON)) {
     try {
       collect(JSON.parse(body))
     } catch {
@@ -160,11 +160,11 @@ function amountPattern({ price, currency }, lang) {
   return new RegExp([...patterns].join('|'), 'g')
 }
 
-/** 每笔报价都要连同币种出现在同一块看得见的文字里；金额相同的几笔，页面上也要出现几次 */
-function missingOffers(html, lang) {
+/** 每笔金额都要连同币种出现在同一块看得见的文字里；金额相同的几笔，页面上也要出现几次 */
+function missingAmounts(html, lang, offers) {
   const text = normalize(visibleText(html))
   const wanted = new Map()
-  for (const offer of products(html).flat()) {
+  for (const offer of offers) {
     const key = `${offer.currency} ${offer.price}`
     wanted.set(key, { offer, count: (wanted.get(key)?.count ?? 0) + 1 })
   }
@@ -177,16 +177,97 @@ function missingOffers(html, lang) {
   return missing
 }
 
+/** 去掉脚本、样式与注释：里面的标签不是页面上的 */
+const markup = (html) =>
+  html
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+
+/** 结构化数据里有没有商品或报价，不论写没写金额 */
+function hasOfferData(html) {
+  const sells = (value) => {
+    if (value === null || typeof value !== 'object') return false
+    const types = [value['@type']].flat().map((type) => String(type).replace(/^.*[/:]/, ''))
+    if (types.some((type) => /^(?:Product|ProductGroup|Offer|AggregateOffer)$/.test(type)))
+      return true
+    return Object.values(value).some(sells)
+  }
+  for (const [, body] of html.matchAll(LD_JSON)) {
+    try {
+      if (sells(JSON.parse(body))) return true
+    } catch {
+      // 读不懂的数据里没有可认的报价
+    }
+  }
+  return false
+}
+
+/** 去结账或账单的地址：站内的结账、账单页（可带语言前缀），或支付平台的收银台域名；文档里讲账单的页面不算 */
+const CHECKOUT_PATH =
+  /^(?:\/[a-z]{2}(?:-[a-z\d]+)*)?\/(?:checkout|(?:app|account|api)\/(?:[^/]+\/)*(?:checkout|billing))(?:\/|$)/i
+const checkoutLink = (href) => {
+  if (!URL.canParse(href, 'https://site.invalid')) return false
+  const { hostname, pathname } = new URL(href, 'https://site.invalid')
+  return /^(?:buy|checkout)\./.test(hostname) || CHECKOUT_PATH.test(pathname)
+}
+
 /**
- * 一份定价页 HTML，`lang` 是这个入口应有的语言：`empty` 正式目录里还没有带价格的公开套餐；
- * `problem` 看不到价格的原因；两者都没有就是通过。
+ * 没开收费的页面上不该有的东西：套餐区（带 data-pricing-state 的 section）里的链接、按钮与表单，
+ * 任何地方去结账的链接，以及 Product / Offer 结构化数据（写了等于告诉搜索引擎现在能买）。没有就是空数组。
  */
-export function inspectPricingHtml(html, lang) {
+export function purchaseSignals(html) {
+  const found = new Set()
+  /** 套餐区里还没关上的 section 层数 */
+  let depth = 0
+  for (const [, close, tag, rest] of markup(html).matchAll(TAG)) {
+    const name = tag.toLowerCase()
+    const own = attributes(rest)
+    if (name === 'section' && (depth > 0 || (!close && own.has('data-pricing-state'))))
+      depth += close ? -1 : 1
+    if (close) continue
+    if (depth > 0 && /^(?:a|button|form|input|select)$/.test(name))
+      found.add('套餐区里有链接或按钮，没开收费时不能有购买入口')
+    if (name === 'a' && checkoutLink(own.get('href') ?? '')) found.add('页面上有去结账的链接')
+  }
+  if (hasOfferData(html)) found.add('结构化数据里有商品或报价（Product / Offer），没开收费时不能写')
+  return [...found]
+}
+
+/** 预告价格页：`data-pricing-amounts` 列出的金额都看得见，没有任何能买的入口与报价 */
+function inspectPreview(html, lang, area) {
+  const amounts = (area.get('data-pricing-amounts') ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map((item) => {
+      const [currency = '', price = ''] = item.split(' ')
+      return { currency, price }
+    })
+  if (amounts.length === 0) return { problem: '预告价格表里没有金额' }
+  const problems = purchaseSignals(html)
+  const missing = missingAmounts(html, lang, amounts)
+  if (missing.length > 0) problems.push(`页面文字里看不到这些预告价格：${missing.join('、')}`)
+  return problems.length > 0 ? { problem: problems.join('；') } : {}
+}
+
+/**
+ * 一份定价页 HTML，`lang` 是这个入口应有的语言，`preview` 是它该不该显示预告价格（都取自健康接口，
+ * 不听页面自己说的：收费的站误显示成预告页时，「没有购买入口」反而会通过）。
+ * `empty` 正式目录里还没有带价格的公开套餐；`problem` 不通过的原因；两者都没有就是通过。
+ */
+export function inspectPricingHtml(html, lang, preview = false) {
   const actual = tags(html, 'html')[0]?.get('lang') ?? ''
   if (actual.toLowerCase() !== lang.toLowerCase())
     return { problem: `页面语言是 ${actual || '空的'}，这个入口应该是 ${lang}` }
   const area = tags(html, 'section').find((found) => found.has('data-pricing-state'))
   if (!area) return { problem: '页面里没有套餐区' }
+  const previewing = area.get('data-pricing-state') === 'preview'
+  if (previewing !== preview)
+    return {
+      problem: preview
+        ? '这个站只公开预告价格，页面显示的却是收费的定价页'
+        : '这个站已经开了收费，页面显示的却是预告价格',
+    }
+  if (preview) return inspectPreview(html, lang, area)
   if (area.get('data-pricing-state') !== 'ready')
     return { problem: '一直读不到正式目录，页面停在加载态' }
   const plans = Number(area.get('data-pricing-plans'))
@@ -198,6 +279,6 @@ export function inspectPricingHtml(html, lang) {
   if (offered === 0) return { problem: '有带价格的公开套餐，但结构化数据里没有报价' }
   if (offered < plans)
     return { problem: `有 ${plans} 个带价格的公开套餐，结构化数据里只有 ${offered} 个的报价` }
-  const missing = missingOffers(html, lang)
+  const missing = missingAmounts(html, lang, products(html).flat())
   return missing.length > 0 ? { problem: `页面文字里看不到这些报价：${missing.join('、')}` } : {}
 }

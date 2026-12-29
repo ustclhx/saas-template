@@ -590,6 +590,8 @@ function templateConfig(source, options) {
     .replace(/multiTenant:\s*(?:true|false)/, `multiTenant: ${options.multiTenant}`)
     .replace(/oauth:\s*\[[^\]]*\]/, `oauth: ${JSON.stringify(options.oauth)}`)
     .replace(/turnstile:\s*(?:true|false)/, `turnstile: ${options.turnstile}`)
+    // 预告价格的内容不继承，开关跟着关：留着会与默认打开的计费冲突
+    .replace(/pricingPreview:\s*true/, 'pricingPreview: false')
     .replace(
       /(billing:\s*\{[^{}]*?providers:)\s*\[[^\]]*\]/,
       `$1 ${JSON.stringify(options.billing)}`,
@@ -1685,6 +1687,12 @@ async function executePlan(plan) {
             extension = extension.replace(
               /^export const PROJECT_GEO_FACTS = [\s\S]*$/m,
               'export const PROJECT_GEO_FACTS = {}\n',
+            )
+          // 预告价格同样是来源项目自己的；开关在 templateConfig 里一起关掉
+          if (path === 'apps/web/src/features/marketing/pricing-preview.project.ts')
+            extension = extension.replace(
+              /^export const PROJECT_PRICING_PREVIEW\b[\s\S]*$/m,
+              'export const PROJECT_PRICING_PREVIEW: PricingPreview | null = null\n',
             )
           content = Buffer.from(extension)
         } else if (decoded !== null && !templateUi) {

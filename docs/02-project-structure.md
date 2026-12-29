@@ -136,6 +136,9 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 **定价页套餐类型** `apps/web/src/features/marketing/pricing-kind.project.ts`：`PROJECT_PRICING_KIND` 写明本项目卖订阅、积分包还是两者都有，
 默认 `both`。目录到达前（加载中、读取失败）的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
 
+**没开收费时的预告价格** `apps/web/src/features/marketing/pricing-preview.project.ts`：`PROJECT_PRICING_PREVIEW` 写本产品打算收的价格，默认 `null`。
+关闭计费又打开 `marketing.pricingPreview` 时由 `/pricing` 只读显示，不查数据库、不接支付，只有定价页加载它；打开开关却没填、缺语言或金额不对时，开发与构建都会停下。从衍生项目生成新项目时清空并关掉开关。
+
 **上线检查的必含文字** `apps/web/scripts/geo-facts.project.mjs`：`PROJECT_GEO_FACTS` 按页面登记不执行脚本也必须读到的文字（产品定位、关键数字、价格等），
 默认空；`check:geo` 按它核对，留空时检查不通过，多站点可按域名分开登记，见 [上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。从衍生项目生成新项目时清空。
 
@@ -180,6 +183,8 @@ Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些�
 不等于关闭计费模块。计费依赖积分；AI 使用已有套餐授权与积分，因此启用 AI 时必须同时
 启用计费和积分。团队工具可关闭计费、积分和所有 AI，保留认证、空间、邮件、运维事件与
 成功 heartbeat，无需支付密钥或 `billing:seed`。关闭开关不删除历史账本。
+`marketing.pricingPreview`（默认 `false`）让没开收费的项目公开一份只读的预告价格，与 `billing.enabled` 二选一，同时打开时配置校验报错。
+有没有公开定价页只由 `features/marketing/public-pricing.ts` 的 `publicPricing()` 判断，新增入口时用它，不直接看 `billing.enabled`。
 关闭营销后首页转向 `/app`，公开营销路由与预渲染关闭；关闭 i18n 后只编译默认语言，
 不注册语言前缀入口，不读取语言偏好，也不展示语言切换。
 后台不受影响：后台文案单独编成 `src/paraglide-admin`（`apps/web/messages-admin/` 与插件的 `messages-admin/`），

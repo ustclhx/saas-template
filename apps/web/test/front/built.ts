@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/pricing-html.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
+import { publicPricing } from '../../src/features/marketing/public-pricing.ts'
 import { REPLY } from './model.ts'
 import { modelKey, seedChat, seedPricing } from './seed.ts'
 
@@ -169,19 +170,24 @@ describe('静态内容', () => {
       version: string
       front: { version: string }
       db: { status: string }
-      pricing: { pages: { path: string; lang: string }[] }
+      pricing: { pages: { path: string; lang: string; preview?: true }[] }
     }
     expect(health.front.version).toBe(health.version)
     expect(health.db.status).toBe('up')
     expect(health.pricing.pages).toEqual(
-      templateConfig.billing.enabled
-        ? locales.map((lang, index) => ({ path: pricingPages[index], lang }))
+      pricingMode
+        ? locales.map((lang, index) => ({
+            path: pricingPages[index],
+            lang,
+            ...(pricingMode === 'preview' && { preview: true }),
+          }))
         : [],
     )
     expect(response.headers.get('x-front-commit')).toBe(health.version)
   })
 })
 
+const pricingMode = publicPricing(templateConfig)
 const locales = templateConfig.i18n.enabled
   ? templateConfig.i18n.locales
   : [templateConfig.i18n.defaultLocale]
@@ -285,7 +291,18 @@ describe('定价页', () => {
       }
   })
 
-  it.skipIf(templateConfig.billing.enabled).each(pages)('关闭计费时 %s 是 404', async (page) => {
+  it.skipIf(pricingMode !== 'preview').each(pages)(
+    '只公开预告价格时 %s 的 HTML 里有价格，没有购买入口与报价，不依赖数据库',
+    async (page) => {
+      for (const base of [context.url, context.noQueue, context.noDatabase]) {
+        const response = await fetch(base + page)
+        expect(response.status).toBe(200)
+        expect(inspectPricingHtml(await response.text(), langOf(page), true)).toEqual({})
+      }
+    },
+  )
+
+  it.skipIf(pricingMode !== null).each(pages)('没有公开定价页时 %s 是 404', async (page) => {
     const response = await visit(page)
     await response.body?.cancel()
     expect(response.status).toBe(404)

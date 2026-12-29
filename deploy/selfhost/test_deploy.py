@@ -126,8 +126,9 @@ class PricingTest(unittest.TestCase):
             step = steps.pop(0) if len(steps) > 1 else steps[0]
             return (200, json.dumps(step).encode()) if isinstance(step, dict) else step
 
-        def inspect(html, lang):
+        def inspect(html, lang, preview):
             languages.append(lang)
+            self.preview = preview
             return json.loads(html)
 
         problems = health.check_pricing('https://site.example', A, inspect, attempts=3, interval=0,
@@ -140,6 +141,14 @@ class PricingTest(unittest.TestCase):
         self.assertEqual((problems, visits), ([], ['/api/health', '/pricing', '/pricing', '/zh/pricing', '/api/health']))
         self.assertEqual(self.languages, ['en', 'zh'])
         self.assertEqual(events, [{'event': 'selfhost.pricing.ready'}])
+
+        self.assertIs(self.preview, False)
+
+    def test_preview_prices_use_preview_rules_and_ask_to_release_again(self):
+        listed = (200, json.dumps({'version': A, 'pricing': {'pages': [{'path': '/pricing', 'lang': 'en', 'preview': True}]}}).encode())
+        for step, expected in [({}, []), ({'problem': '有购买入口'}, ['/pricing：有购买入口', health.PREVIEW_FIX])]:
+            problems, _, _ = self.check({'/api/health': [listed], '/pricing': [step]})
+            self.assertEqual((problems, self.preview), (expected, True))
 
     def test_any_locale_without_prices_fails_including_missing_and_empty_ones(self):
         for step, reason in [({'problem': '缺价格'}, '缺价格'), ((404, b''), '返回 404'),
@@ -180,6 +189,7 @@ class PricingTest(unittest.TestCase):
                 self.assertEqual(compose.inspect_pricing((page % '$19').encode(), 'en'), {})
                 self.assertIn('USD 19.00', compose.inspect_pricing((page % '19').encode(), 'en')['problem'])
                 self.assertIn('页面语言', compose.inspect_pricing((page % '$19').encode(), 'zh')['problem'])
+                self.assertIn('预告价格', compose.inspect_pricing((page % '$19').encode(), 'en', True)['problem'])
             with patch.object(deploy, 'run', side_effect=deploy.DeploymentError('withheld')):
                 self.assertIn('problem', compose.inspect_pricing(b'', 'en'))
 
@@ -290,6 +300,12 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(deploy.main(), deploy.PRICING_EXIT)
         self.assertIn('selfhost.pricing.failed', errors.getvalue())
         self.assertNotIn('Rollback', errors.getvalue())
+
+    def test_wrong_preview_prices_ask_to_fix_the_content_and_release_again(self):
+        self.pricing = ['/pricing：有购买入口', deploy.PREVIEW_FIX]
+        with self.assertRaisesRegex(deploy.PricingError, '不会自动退回.*有购买入口.*重新发布') as raised:
+            deploy.local(self.args)
+        self.assertNotIn('不用重新发布', str(raised.exception))
 
     def test_other_version_after_release_asks_to_release_the_target_again(self):
         self.pricing = [deploy.WRONG_VERSION]

@@ -609,6 +609,17 @@ describe('defineTemplateConfig', () => {
     ).toThrow('billing.enabled requires credits.enabled')
   })
 
+  it('rejects a pricing preview next to billing; off by default', () => {
+    const off = {
+      billing: { enabled: false },
+      ai: { text: { enabled: false }, image: false, video: false },
+    }
+    expect(defineTemplateConfig({ app, ...off }).marketing.pricingPreview).toBe(false)
+    const marketing = { pricingPreview: true }
+    expect(defineTemplateConfig({ app, ...off, marketing }).marketing.pricingPreview).toBe(true)
+    expect(() => defineTemplateConfig({ app, marketing })).toThrow('mutually exclusive')
+  })
+
   it.each(['text', 'image', 'video'] as const)('rejects %s AI without billing', (modality) => {
     expect(() =>
       defineTemplateConfig({

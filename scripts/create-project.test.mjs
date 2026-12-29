@@ -317,6 +317,29 @@ generatorTest('来源项目登记的上线核对文字不带进新项目', async
   )
 })
 
+generatorTest('来源项目的预告价格不带进新项目：开关关掉，内容清空', async (t) => {
+  const f = await fixture(t)
+  const path = 'apps/web/src/features/marketing/pricing-preview.project.ts'
+  await f.file(
+    path,
+    '/** 说明 */\nexport const PROJECT_PRICING_PREVIEW: PricingPreview | null = {\n  plans: [{ price: { month: 1900 } }],\n}\n',
+  )
+  const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')
+  await f.file(
+    'template.config.ts',
+    config.replace(
+      'defineTemplateConfig({',
+      'defineTemplateConfig({\n  marketing: { enabled: true, pricingPreview: true },',
+    ),
+  )
+  const { target } = await createProject(f.input, f.source)
+  assert.equal(
+    await readFile(join(target, path), 'utf8'),
+    '/** 说明 */\nexport const PROJECT_PRICING_PREVIEW: PricingPreview | null = null\n',
+  )
+  assert.match(await readFile(join(target, 'template.config.ts'), 'utf8'), /pricingPreview: false/)
+})
+
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {
   const f = await fixture(t)
   for (const theme of [undefined, ...themeNames]) {
@@ -505,6 +528,7 @@ generatorTest(
       'apps/web/scripts/critical-css.project.mjs',
       'apps/web/scripts/geo-facts.project.mjs',
       'apps/web/scripts/vite-plugins.project.ts',
+      'apps/web/src/features/marketing/pricing-preview.project.ts',
       'apps/web/src/features/seo/pages.project.ts',
       'apps/web/src/features/seo/private-paths.project.ts',
       'packages/db/src/settings.project.ts',

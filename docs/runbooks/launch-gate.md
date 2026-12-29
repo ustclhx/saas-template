@@ -36,7 +36,7 @@
 
 ## 1. 爬虫与搜索全链路
 
-`/llms.txt`、`/sitemap.xml` 依赖营销站开启（`marketing.enabled`），关闭时不存在；`/pricing` 条目还要启用计费。
+`/llms.txt`、`/sitemap.xml` 依赖营销站开启（`marketing.enabled`），关闭时不存在；`/pricing` 条目还要启用计费，或打开只读的预告价格（`marketing.pricingPreview`）。
 
 | 要做到 | 状态 | 怎么做、怎么核对 |
 |---|---|---|
@@ -46,8 +46,8 @@
 | `robots.txt` 逐个点名放行「三类 AI 爬虫都放行」一行列出的全部爬虫，私有路径对它们同样禁抓，分享页（`/s/`、`/share-card/`）可抓 | 模板已内置 | 名单只在 `apps/web/src/features/seo/named-crawlers.ts` 写一份。爬虫有了自己的分组就不再看 `*` 组，所以点名与 Disallow 写在同一组，不要另开分组。私有路径只在 `private-paths.ts` 写一份，项目自己的写进 `private-paths.project.ts`。`check:geo` 会逐个爬虫、逐种语言前缀核对，把私有路径重新放开的 `Allow`、误禁的分享页都会报出来，也会认出 Cloudflare 加进来的托管内容和 `Content-Signal: ai-train=no` |
 | 排除非公开、认证、交互路由（`/login`、`/register`、`/account`、`/app`、`/admin`、`/api`，以及项目自己的 `/buy`、`/create` 等需登录入口）；这些路由返回 `X-Robots-Tag: noindex, nofollow`（含 302/307 首跳）和 meta `noindex, nofollow` | 模板已内置，项目自己的入口要登记 | 应用区、接口和全部登录类页面（含找回密码、验证邮箱、接受邀请）模板已处理：`robots.txt` 禁抓、响应头与页面标签都写 `noindex, nofollow`，含各语言前缀和跳转的第一跳。项目自己需登录的入口登记进 `apps/web/src/features/seo/private-paths.project.ts`，三处一起生效；按开头匹配，可索引页用了同样的开头（如 `/create-guide`、`/login-tips`）构建会失败，给页面改名或改登记。核对：`curl -sI https://<域名>/app`（看 302/307 首跳的响应头）、`curl -sIL https://<域名>/app`（看终点响应头），响应头都应含 `X-Robots-Tag: noindex, nofollow`；HEAD 看不到页面内容，meta 另发 GET：`curl -sL https://<域名>/app \| grep -io '<meta name="robots"[^>]*>'`，应为 `noindex, nofollow` |
 | `/llms.txt`、`/llms-full.txt` 返回 `text/plain; charset=utf-8`；`/sitemap.xml` 返回 `application/xml; charset=utf-8` | `/llms.txt`、`/sitemap.xml` 模板已内置；`/llms-full.txt` 项目自己做 | `curl -sI https://<域名>/<文件>` 看 `content-type`；`/llms.txt` 规则见 [analytics.md §6](../analytics.md#6-llmstxtindexnow-与答案页) |
-| `/sitemap.xml` 含 `/pricing`，不含 noindex、跳转页和带参数的网址；带参数 URL 的 canonical 指向干净无参页 | 部分内置 | 模板的站点地图排除分享页等 noindex 页，`/pricing` 仅在计费开启时存在，canonical 指向自身；项目自己加的跳转页和带参页要自己核对。`curl -s https://<域名>/sitemap.xml`；`curl -s 'https://<域名>/pricing?x=1' \| grep canonical` |
-| 公开页 JSON-LD（站点、组织、文章、产品与价格） | 模板已内置 | 页面源码里的 `application/ld+json`；上线要求：每个公开套餐的报价（Offer）都写明金额，直接在 `/pricing` 的页面源码里，与页面显示一致；定价页由服务端直出，每次发布后自动核对各语言页面。`check:geo` 只核对至少有一条，各套餐的价格要逐条登记进必含文字 |
+| `/sitemap.xml` 含 `/pricing`，不含 noindex、跳转页和带参数的网址；带参数 URL 的 canonical 指向干净无参页 | 部分内置 | 模板的站点地图排除分享页等 noindex 页，`/pricing` 仅在计费开启或打开预告价格时存在，canonical 指向自身；项目自己加的跳转页和带参页要自己核对。`curl -s https://<域名>/sitemap.xml`；`curl -s 'https://<域名>/pricing?x=1' \| grep canonical` |
+| 公开页 JSON-LD（站点、组织、文章、产品与价格） | 模板已内置 | 页面源码里的 `application/ld+json`；上线要求：每个公开套餐的报价（Offer）都写明金额，直接在 `/pricing` 的页面源码里，与页面显示一致；定价页由服务端直出，每次发布后自动核对各语言页面。只公开预告价格的站相反，不能有报价，`check:geo` 按这条核对。`check:geo` 只核对至少有一条，各套餐的价格要逐条登记进必含文字 |
 | 首页组织信息（Organization）的 `sameAs` 绑定官方社媒、GitHub 等可核实的主页 | 部分内置 | 长期变现站与后续新首站必须填。在 `template.config.ts` 的 `app.sameAs` 写完整 https 网址，默认空、不输出；只填自己的、打得开的账号。核对：`curl -s https://<域名>/ \| grep -o '"sameAs":[^]]*]'` |
 | 公开的更新日志页 `/changelog` | 项目自己做 | 长期变现站与后续新首站必须有。做法见 [创建项目 · 更新日志页](../create-project.md#更新日志页)；只写真实发生过的更新，页面要在 `/sitemap.xml` 里 |
 | 站点归属核对 | 模板已内置 | `node scripts/deploy/check-site-isolation.mjs <环境> <URL>` 只核对站点地图、robots、canonical、hreflang、统计 site 属于本站，不检查爬虫放行与 noindex，不能代替上面几条 |
@@ -85,7 +85,7 @@
 |---|---|---|
 | 核心功能尽量免登录就能体验到结果 | 项目自己做 | 无痕窗口走一遍 |
 | 页面顶栏静态直出「登录」入口指向 `/login` | 模板已内置 | `curl -s https://<域名>/ \| grep -c 'href="/login"'` |
-| `/pricing`、`/privacy`、`/terms` 直接返回 200（不接受跳转） | 部分内置 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），没有根路径的 `/privacy`、`/terms`；项目要让这两个根路径直出页面内容，不用跳转。逐条核对：`for p in pricing privacy terms; do curl -s -o /dev/null -w "$p %{http_code}\n" https://<域名>/$p; done`，每条都应是 200。`/pricing` 仅在计费开启时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
+| `/pricing`、`/privacy`、`/terms` 直接返回 200（不接受跳转） | 部分内置 | 模板的法律页在 `/legal/privacy`、`/legal/terms`（另有 `/legal/refund`），没有根路径的 `/privacy`、`/terms`；项目要让这两个根路径直出页面内容，不用跳转。逐条核对：`for p in pricing privacy terms; do curl -s -o /dev/null -w "$p %{http_code}\n" https://<域名>/$p; done`，每条都应是 200。`/pricing` 仅在计费开启或打开预告价格时存在。`pnpm check` 的 `check-legal-placeholders` 拦占位文字 |
 | 本站独立的 Google Cloud 项目与 OAuth 客户端，授权页只显示本站域名与隐私、条款链接，不借用其他站 | 项目自己做 | 步骤见 [第三方登记表](../third-party.md) |
 | 本业务线独立的 Stripe 账号；未登录点购买，登录后直达所选套餐收银台 | 项目自己做 | 模板定价页的购买入口目前只跳 `/app`，不带所选套餐；由项目通过登录的 `redirect` 参数保留所选套餐，并用测试卡验收「登录后直达收银台」，参见 [Stripe 支付验收记录](p2-acceptance-stripe.md) |
 | 事务邮件走 Cloudflare Email Sending，不占 Resend 免费域名名额，不走 newsletter | 部分内置 | 模板默认 `EMAIL_TRANSPORT=log`（只记录不发信）；jobs 设 `EMAIL_TRANSPORT=cloudflare` 与 `EMAIL_FROM` 并开通发件域名才生效；只适用于 Cloudflare Workers 部署，自托管（Node）不支持，设了会被配置校验拒绝（`packages/config/src/node-schema.ts`），自托管改用 `resend` 或 `smtp`，见[基础设施文档](../07-infrastructure.md)的邮件通道一节。验收：用真实邮箱收到验证邮件 |

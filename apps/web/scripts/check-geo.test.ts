@@ -14,6 +14,7 @@ import {
 
 const origin = 'https://geo.example'
 const config = {
+  marketing: { enabled: true, pricingPreview: false },
   billing: { enabled: true },
   i18n: { enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
   seo: { linking: { sites: [] } },
@@ -189,13 +190,13 @@ describe('页面源码', () => {
       '不执行脚本看不到「two」',
       '不执行脚本看不到「three」',
     ])
-    expect(pageProblems(html('<p>Loading</p>'), { pricing: true })).toEqual([
+    expect(pageProblems(html('<p>Loading</p>'), { pricing: 'live' })).toEqual([
       expect.stringContaining('看不到任何金额'),
       expect.stringContaining('Offer'),
     ])
     const priced = (node: object) =>
       pageProblems(html('<p>$19</p>', { '@type': 'SoftwareApplication', offers: node }), {
-        pricing: true,
+        pricing: 'live',
       })
     for (const node of [
       { '@type': 'Offer', priceSpecification: {} },
@@ -219,12 +220,28 @@ describe('页面源码', () => {
       expect(priced(node), JSON.stringify(node)).toEqual([])
   })
 
-  it('报价写成 1e999 这类超出范围的数字不算金额', () => {
-    const source = html('<p>$19</p>', { '@type': 'Offer', price: 0 })
-    expect(pageProblems(source, { pricing: true })).toEqual([])
-    expect(pageProblems(source.replace('"price":0', '"price":1e999'), { pricing: true })).toEqual([
+  it('预告价格页要看得见金额，不要求报价，也不能有购买入口和报价', () => {
+    const area = (body: string) => `<section data-pricing-state="preview">${body}</section>`
+    const page = { '@type': 'WebPage' }
+    const check = (source: string) => pageProblems(source, { pricing: 'preview' })
+    expect(check(html(area('<p>$19</p>'), page))).toEqual([])
+    expect(check(html(area('<p>Soon</p>'), page))).toEqual([
+      expect.stringContaining('看不到任何金额'),
+    ])
+    expect(check(html(area('<p>$19</p><a href="/app">Go</a>'), page))).toEqual([
+      expect.stringContaining('购买入口'),
+    ])
+    expect(check(html(area('<p>$19</p>'), { '@type': 'Offer', price: '19' }))).toEqual([
       expect.stringContaining('Offer'),
     ])
+  })
+
+  it('报价写成 1e999 这类超出范围的数字不算金额', () => {
+    const source = html('<p>$19</p>', { '@type': 'Offer', price: 0 })
+    expect(pageProblems(source, { pricing: 'live' })).toEqual([])
+    expect(pageProblems(source.replace('"price":0', '"price":1e999'), { pricing: 'live' })).toEqual(
+      [expect.stringContaining('Offer')],
+    )
   })
 
   it('JSON-LD 要有写明类型的内容，脚本类型大小写与参数不计', () => {
@@ -266,6 +283,19 @@ describe('检查范围', () => {
       geoPlan({ baseUrl: origin, config: { ...config, billing: { enabled: false } }, projectFacts })
         .pages,
     ).toEqual(['/', '/zh', '/compare'])
+    const preview = geoPlan({
+      baseUrl: origin,
+      config: {
+        ...config,
+        billing: { enabled: false },
+        marketing: { enabled: true, pricingPreview: true },
+      },
+      projectFacts,
+    })
+    expect([preview.pricing, preview.pricingPaths]).toEqual([
+      'preview',
+      ['/pricing', '/zh/pricing'],
+    ])
   })
 
   it('多站点按访问的域名取该站的语言与默认语言', () => {

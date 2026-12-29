@@ -53,6 +53,9 @@ export default defineTemplateConfig({
   admin: { timeZone: 'Asia/Shanghai' },
   marketing: {
     enabled: true,
+    // 还没开收费时，在 /pricing 公开只读的预告价格表：先填 apps/web/src/features/marketing/pricing-preview.project.ts。
+    // 与 billing.enabled 二选一，同时打开会报错
+    pricingPreview: false,
     // 预渲染营销页的首屏关键路径（docs/02-project-structure.md §3）：
     // after-paint 首帧后再加载水合脚本；used 只内联本页用到的样式；预算为首页客户端脚本 gzip 合计上限（字节）
     performance: { hydration: 'after-paint', criticalCss: 'used', homeScriptGzipBudget: 220000 },
