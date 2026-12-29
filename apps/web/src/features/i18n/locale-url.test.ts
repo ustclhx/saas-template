@@ -81,28 +81,18 @@ describe('语言前缀规范化（multilingual-seo 2.2）', () => {
   it('预渲染入口与范围使用小写前缀，静态输出中没有默认语言前缀目录', () => {
     const config = {
       marketing: { enabled: true },
-      billing: { enabled: true },
       i18n: { enabled: true, ...routing },
       seo: { linking: { sites: [] } },
     }
-    const rules = { prefixes: ['/pricing', '/blog'], pricingPages: undefined, authPages: [] }
+    const rules = { prefixes: ['/blog'], authPages: ['/login', '/zh-hant/login'] }
     expect(
       prerenderEntryPages(routing.locales, routing.defaultLocale, config, rules).map(
         ({ path }) => path,
       ),
-    ).toEqual([
-      '/',
-      '/zh',
-      '/zh-hant',
-      '/ar',
-      '/pricing',
-      '/zh/pricing',
-      '/zh-hant/pricing',
-      '/ar/pricing',
-    ])
+    ).toEqual(['/', '/zh', '/zh-hant', '/ar', '/login', '/zh-hant/login'])
     expect(isPrerenderedPath('/zh-hant/blog/welcome', routing.locales, config, rules)).toBe(true)
     expect(isPrerenderedPath('/zh-hant', routing.locales, config, rules)).toBe(true)
-    expect(isPrerenderedPath('/zh-hant/pricing', routing.locales, config, rules)).toBe(true)
+    expect(isPrerenderedPath('/zh-hant/login', routing.locales, config, rules)).toBe(true)
   })
 })
 

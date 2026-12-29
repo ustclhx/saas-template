@@ -20,7 +20,7 @@ import {
   marketingPlans,
   PRICING_POLL_MS,
   type PricingPlan,
-  pricingForInterval,
+  planPrice,
 } from '../pricing-data.ts'
 import { LIVE_PRICING_READ_TIMEOUT_MS } from '../pricing-live.ts'
 import { Section } from './section.tsx'
@@ -117,11 +117,14 @@ export function Pricing({ plans: initialPlans }: { plans: readonly PricingPlan[]
 
 function PlanCard({ plan, interval }: { plan: PricingPlan; interval: BillingInterval }) {
   const locale = getLocale()
-  const price = pricingForInterval(plan, interval)[0]
+  // 只有年价的订阅在月付切换下也显示年价，后缀跟着实际周期
+  const monthly = interval === 'month' ? planPrice(plan, 'month') : undefined
+  const shown = plan.type === 'subscription' && !monthly ? 'year' : interval
+  const price = monthly ?? planPrice(plan, shown)
   const suffix =
     plan.type === 'credit_pack'
       ? m.marketing_pricing_one_time()
-      : interval === 'month'
+      : shown === 'month'
         ? m.marketing_pricing_per_month()
         : m.marketing_pricing_per_year()
   const details = [

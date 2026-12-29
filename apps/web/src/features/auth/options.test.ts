@@ -48,7 +48,7 @@ describe('authUiOptions（登录页显示哪些入口）', () => {
 })
 
 describe('pageAuthUiOptions（预渲染页与动态页各取什么）', () => {
-  const rules: PrerenderRules = { prefixes: [], pricingPages: [], authPages: undefined }
+  const rules: PrerenderRules = { prefixes: [], authPages: undefined }
   const cookie = 'better-auth.last_used_login_method=google'
   const page = (
     path: string,

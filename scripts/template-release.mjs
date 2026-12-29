@@ -95,6 +95,10 @@ const projectOwnedFiles = [
     guidance: 'put template launch check rules in apps/web/scripts/check-geo.mjs',
   },
   {
+    path: 'apps/web/scripts/vite-plugins.project.ts',
+    guidance: 'put template Vite plugins in apps/web/scripts/vite-shared.ts',
+  },
+  {
     path: 'apps/web/src/features/ai/chat-composer.project.tsx',
     guidance: 'put template composer estimate changes in apps/web/src/features/ai/model-picker.tsx',
   },
@@ -141,10 +145,6 @@ const projectOwnedFiles = [
   {
     path: 'apps/web/src/features/marketing/pricing-kind.project.ts',
     guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
-  },
-  {
-    path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
-    guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
   },
   {
     path: 'apps/web/src/features/seo/private-paths.project.ts',

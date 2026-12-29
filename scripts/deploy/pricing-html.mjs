@@ -1,0 +1,203 @@
+/**
+ * 判断一份定价页 HTML 里看不看得到价格（openspec marketing-site「公开定价页」），不联网、不引用别的文件：
+ * check-pricing-html.mjs 直接引用；自托管的服务器上没有 Node，发布命令把本文件的内容交给 web 容器运行
+ * （deploy/selfhost/health.py，随发布包一起带上），两种部署用的是同一份规则。
+ *
+ * 边界：只核对本模板自己渲染的定价页，不解析样式表、不执行脚本，也不判断金额摆得对不对。
+ * 用样式类藏起来的文字、同一块里不相干的行内文字凑成的金额都认不出来；页面长什么样由构建产物用例与浏览器用例负责。
+ */
+
+const TAG = /<(\/?)([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi
+
+/** 开始标签里的属性；没有值的属性为空串 */
+const attributes = (source) =>
+  new Map(
+    [...source.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g)].map(
+      ([, name, double, single, bare]) => [name.toLowerCase(), double ?? single ?? bare ?? ''],
+    ),
+  )
+
+/** 文档里全部同名开始标签的属性 */
+const tags = (html, name) =>
+  [...html.matchAll(TAG)]
+    .filter(([, close, tag]) => !close && tag.toLowerCase() === name)
+    .map(([, , , source]) => attributes(source))
+
+const hidden = (found) =>
+  found.has('hidden') ||
+  found.get('aria-hidden') === 'true' ||
+  /(?:^|;)\s*display\s*:\s*none\b/i.test(found.get('style') ?? '')
+
+const VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i
+/** 行内元素：里面的文字与前后同属一块；其他元素都另起一块 */
+const INLINE =
+  /^(?:a|abbr|b|bdi|bdo|code|data|del|em|font|i|ins|mark|s|small|span|strong|sub|sup|time|u|wbr)$/i
+/** 块与块的分隔：不是空白，一笔金额不会跨过它拼起来 */
+const BLOCK = '\u0001'
+
+/**
+ * 页面上看得见的文字：去掉脚本、样式、注释与隐藏的节点。行内标签处换行，相邻元素里的数字不会连成一个；
+ * 其他标签处用 BLOCK 断开。
+ */
+function visibleText(html) {
+  const source = html
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n')
+    .replace(/<!--[\s\S]*?-->/g, '')
+  let text = ''
+  let end = 0
+  /** 正在跳过的隐藏元素与同名嵌套层数 */
+  let skipped
+  for (const match of source.matchAll(TAG)) {
+    const [whole, close, name, rest] = match
+    if (!skipped) text += source.slice(end, match.index) + (INLINE.test(name) ? '\n' : BLOCK)
+    end = match.index + whole.length
+    if (VOID.test(name)) continue
+    if (skipped) {
+      if (name.toLowerCase() !== skipped.name) continue
+      skipped.depth += close ? -1 : 1
+      if (skipped.depth === 0) skipped = undefined
+    } else if (!close && !(name === 'svg' && rest.endsWith('/')) && hidden(attributes(rest)))
+      skipped = { name: name.toLowerCase(), depth: 1 }
+  }
+  if (!skipped) text += source.slice(end)
+  return text
+    .replace(/&(?:nbsp|#160|#xa0);/gi, ' ')
+    .replace(/&(?:quot|#34|#x22);/gi, '"')
+    .replace(/&(?:apos|#39|#x27);/gi, "'")
+    .replace(/&amp;/gi, '&')
+}
+
+/** 结构化数据里的报价，按商品分组 */
+function products(html) {
+  const found = []
+  const collect = (value, offers) => {
+    if (value === null || typeof value !== 'object') return
+    if (value['@type'] === 'Product') {
+      offers = []
+      found.push(offers)
+    }
+    if (value['@type'] === 'Offer') {
+      if (!offers) {
+        offers = []
+        found.push(offers)
+      }
+      offers.push({ price: String(value.price), currency: String(value.priceCurrency) })
+    }
+    for (const item of Object.values(value)) collect(item, offers)
+  }
+  for (const [, body] of html.matchAll(
+    /<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script\s*>/gi,
+  )) {
+    try {
+      collect(JSON.parse(body))
+    } catch {
+      // 读不懂的数据里没有可核对的报价
+    }
+  }
+  return found.filter((offers) => offers.length > 0)
+}
+
+/** 结构化数据里的全部报价金额，如 ['19.00', '190.00'] */
+export const offerPrices = (html) =>
+  products(html).flatMap((offers) => offers.map((offer) => offer.price))
+
+/** 各种数字系统的数字与分隔符都换成 ASCII，去掉双向文字控制符，空白统一：两边同样处理后再比 */
+const normalize = (text) =>
+  text
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\p{Nd}/gu, (digit) => {
+      // 每套数字的十个码位连续，从 0 开始
+      let zero = digit.codePointAt(0)
+      while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1)) && digit.codePointAt(0) - zero < 9)
+        zero -= 1
+      return String(digit.codePointAt(0) - zero)
+    })
+    .replace(/٫/g, '.')
+    .replace(/٬/g, ',')
+    .replace(/[^\S\n]/g, ' ')
+
+const escapePattern = (text) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')
+
+/**
+ * 一笔报价在这种语言里可能的写法，币种与金额连在一起。写法与页面的 formatPrice 同源（Intl.NumberFormat）：
+ * 整数金额可以省略小数。数字系统除了该语言默认的，也试拉丁与阿拉伯数字：各运行环境的默认可能不同。
+ */
+function amountPattern({ price, currency }, lang) {
+  const patterns = new Set()
+  for (const currencyDisplay of ['symbol', 'code'])
+    for (const numberingSystem of [undefined, 'latn', 'arab', 'arabext'])
+      for (const digits of /^\d+(?:\.0+)?$/.test(price) ? [0, 2] : [2]) {
+        const split = (amount, fraction) =>
+          new Intl.NumberFormat(lang, {
+            style: 'currency',
+            currency,
+            currencyDisplay,
+            ...(numberingSystem && { numberingSystem }),
+            minimumFractionDigits: fraction,
+            maximumFractionDigits: fraction,
+          }).formatToParts(amount)
+        const separators = new Set(
+          split(1234567.89, 2)
+            .filter(({ type }) => type === 'group' || type === 'decimal')
+            .map(({ value }) => escapePattern(normalize(value))),
+        )
+        const joined = [...separators].join('|') || '(?!)'
+        const parts = split(Number(price), digits)
+        const isNumber = ({ type }) => ['integer', 'group', 'decimal', 'fraction'].includes(type)
+        const body = parts
+          .map((part) => {
+            const value = normalize(part.value)
+            if (isNumber(part)) return escapePattern(value)
+            return /^\s*$/.test(value) ? '\\s*' : `\\s*${escapePattern(value.trim())}\\s*`
+          })
+          .join('')
+          .replace(/^(?:\\s\*)+|(?:\\s\*)+$/g, '')
+        // 前后不能还连着数字（199、19,500、19.50 里的 19 都不算），也不能连着字母（CA$19 不是 $19）
+        patterns.add(
+          `(?<![A-Za-z\\d])(?<!\\d(?:${joined}))(?:${body})(?!\\d|(?:${joined})\\d|(?<=[^\\d])[A-Za-z])`,
+        )
+      }
+  return new RegExp([...patterns].join('|'), 'g')
+}
+
+/** 每笔报价都要连同币种出现在同一块看得见的文字里；金额相同的几笔，页面上也要出现几次 */
+function missingOffers(html, lang) {
+  const text = normalize(visibleText(html))
+  const wanted = new Map()
+  for (const offer of products(html).flat()) {
+    const key = `${offer.currency} ${offer.price}`
+    wanted.set(key, { offer, count: (wanted.get(key)?.count ?? 0) + 1 })
+  }
+  const missing = []
+  for (const [key, { offer, count }] of wanted) {
+    const valid = /^\d+(?:\.\d+)?$/.test(offer.price) && /^[A-Z]{3}$/.test(offer.currency)
+    if (!valid) missing.push('金额或币种格式不对的一笔')
+    else if ((text.match(amountPattern(offer, lang))?.length ?? 0) < count) missing.push(key)
+  }
+  return missing
+}
+
+/**
+ * 一份定价页 HTML，`lang` 是这个入口应有的语言：`empty` 正式目录里还没有带价格的公开套餐；
+ * `problem` 看不到价格的原因；两者都没有就是通过。
+ */
+export function inspectPricingHtml(html, lang) {
+  const actual = tags(html, 'html')[0]?.get('lang') ?? ''
+  if (actual.toLowerCase() !== lang.toLowerCase())
+    return { problem: `页面语言是 ${actual || '空的'}，这个入口应该是 ${lang}` }
+  const area = tags(html, 'section').find((found) => found.has('data-pricing-state'))
+  if (!area) return { problem: '页面里没有套餐区' }
+  if (area.get('data-pricing-state') !== 'ready')
+    return { problem: '一直读不到正式目录，页面停在加载态' }
+  const plans = Number(area.get('data-pricing-plans'))
+  const offered = products(html).length
+  if (plans === 0)
+    return offered === 0
+      ? { empty: true }
+      : { problem: `页面标明没有带价格的公开套餐，结构化数据里却有 ${offered} 个的报价` }
+  if (offered === 0) return { problem: '有带价格的公开套餐，但结构化数据里没有报价' }
+  if (offered < plans)
+    return { problem: `有 ${plans} 个带价格的公开套餐，结构化数据里只有 ${offered} 个的报价` }
+  const missing = missingOffers(html, lang)
+  return missing.length > 0 ? { problem: `页面文字里看不到这些报价：${missing.join('、')}` } : {}
+}

@@ -2,7 +2,6 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Browser, expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { isPrerenderedPricingPage } from '../src/features/marketing/prerender.ts'
 import { hydrated, message } from './fixtures.ts'
 import { enabledLocales, localePath } from './locales.ts'
 import {
@@ -15,7 +14,7 @@ import {
 import { PRICING_KIND_PARAM } from './pricing-kind.ts'
 
 /**
- * 定价页预渲染后每次打开都先显示加载态，再换成真实价格（add-front-worker 1.5）：换上去时页面不能大跳。
+ * 服务端等不到正式目录时，定价页先显示加载态，再换成真实价格（add-front-worker design §7.2）：换上去时页面不能大跳。
  * 上限取「良好」的 0.1（https://web.dev/articles/cls ，2026-12-24 核对）；这里把全部移动直接相加，比官方按时间窗取最大更严。
  * 失败时先看骨架与真实内容是否还共用布局（features/marketing/pricing-page.tsx 的 PricingColumns 等）。
  */
@@ -25,16 +24,6 @@ const DEVICES = {
   mobile: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 } as const
 type Device = keyof typeof DEVICES
-/** 清单里没有的语言保持动态：打开时已是真实价格，没有加载态可测 */
-const prerenderedLocales = enabledLocales.filter((locale) =>
-  isPrerenderedPricingPage(
-    localePath(locale, '/pricing'),
-    enabledLocales,
-    templateConfig.i18n.defaultLocale,
-    templateConfig,
-  ),
-)
-
 async function openPricing(
   browser: Browser,
   baseURL: string | undefined,
@@ -109,12 +98,12 @@ async function screenshot(page: Page, name: string) {
   }, before)
 }
 
-test.skip(prerenderedLocales.length === 0, '没有预渲染的 /pricing：关闭计费，或项目保持动态')
+test.skip(!templateConfig.billing.enabled, '关闭计费的项目没有定价页')
 
 // 首次打开要等 dev 服务器编译整页，负载高时超过 hydrated 的 30 秒；先预热，不占用用例的时限
 test.beforeAll(async ({ browser, baseURL }) => {
-  const [locale] = prerenderedLocales
-  if (locale === undefined) return
+  const [locale] = enabledLocales
+  if (locale === undefined || !templateConfig.billing.enabled) return
   test.setTimeout(180_000)
   const page = await browser.newPage(baseURL ? { baseURL } : {})
   await page.goto(localePath(locale, '/pricing'), { timeout: 120_000 })
@@ -124,7 +113,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
 
 for (const kind of availableKinds())
   for (const device of Object.keys(DEVICES) as Device[])
-    for (const locale of prerenderedLocales) {
+    for (const locale of enabledLocales) {
       test(`真实价格换掉加载态时页面不大跳：${kind} ${device} ${locale}`, async ({
         browser,
         baseURL,

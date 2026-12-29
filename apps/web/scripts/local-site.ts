@@ -26,7 +26,7 @@ const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
-const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
+export const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
 export type Config = Record<string, unknown> & { vars?: Record<string, string> }
 
@@ -95,7 +95,7 @@ export async function stopGroup(pid: number): Promise<void> {
   groups.delete(pid)
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()
     server.on('error', reject)
@@ -119,7 +119,7 @@ export function localDirectory(): string {
 }
 
 /** 启动一个进程运行一份配置，等 `ready` 有响应后返回 */
-async function startWorker(options: {
+export async function startWorker(options: {
   config: string
   directory: string
   port: number
