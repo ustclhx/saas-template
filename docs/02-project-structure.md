@@ -134,10 +134,7 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 `readProjectPricing(runtime)` 取用，见 [计费 · 公开定价的刷新](05-billing.md)。
 
 **定价页套餐类型** `apps/web/src/features/marketing/pricing-kind.project.ts`：`PROJECT_PRICING_KIND` 写明本项目卖订阅、积分包还是两者都有，
-默认 `both`。预渲染的定价页和加载中的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
-
-**定价页预渲染清单** `apps/web/src/features/marketing/pricing-pages.project.ts`：`PROJECT_PRICING_PAGES` 列出构建期生成的定价页完整路径，
-默认 `undefined`，按启用的语言各一份 `/pricing`；`seo.linking.sites` 里有站点按自己的域名使用另一种默认语言时，`undefined` 改为全部保持动态，否则静态页会跳过按域名的语言跳转。生成与构建检查共用这份清单，见 [计费 · 公开定价的刷新](05-billing.md)。
+默认 `both`。目录到达前（加载中、读取失败）的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
 
 **上线检查的必含文字** `apps/web/scripts/geo-facts.project.mjs`：`PROJECT_GEO_FACTS` 按页面登记不执行脚本也必须读到的文字（产品定位、关键数字、价格等），
 默认空；`check:geo` 按它核对，留空时检查不通过，多站点可按域名分开登记，见 [上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。从衍生项目生成新项目时清空。

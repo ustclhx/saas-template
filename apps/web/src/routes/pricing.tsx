@@ -45,8 +45,7 @@ export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
     if (!templateConfig.billing.enabled) throw featureNotFound()
   },
-  loader: ({ abortController, location }) =>
-    loadPricing(abortController.signal, location.publicHref),
+  loader: ({ abortController }) => loadPricing(abortController.signal),
   component: PricingPage,
   pendingComponent: () => (
     <PricingFrame state="loading">
@@ -81,12 +80,14 @@ function PricingOffers({ catalog }: { catalog: PricingCatalog }) {
 
 function PricingFrame({
   state,
+  plans,
   bodyRef,
   children,
   packExpiry,
   kind = PROJECT_PRICING_KIND,
 }: {
   state: PricingState
+  plans?: number | undefined
   bodyRef?: Ref<HTMLElement>
   children: ReactNode
   /** 真实目录里积分包的有效期；目录未确认时不传，规则条先占位 */
@@ -98,7 +99,7 @@ function PricingFrame({
       <StaticPageBreadcrumb path="/pricing" className="mx-auto max-w-6xl px-4 pt-12 md:px-8" />
       <PricingHero kind={kind} />
       {kind === 'both' && <PricingFacts packExpiry={packExpiry} />}
-      <PricingBody state={state} {...(bodyRef && { ref: bodyRef })}>
+      <PricingBody state={state} plans={plans} {...(bodyRef && { ref: bodyRef })}>
         {children}
       </PricingBody>
       <PricingFaq />
@@ -130,6 +131,7 @@ function PricingPage() {
   return (
     <PricingFrame
       state={status}
+      plans={settled ? plans.filter((plan) => plan.prices.length > 0).length : undefined}
       bodyRef={body}
       kind={kind}
       packExpiry={settled ? packExpiryDays(groups.creditPacks) : undefined}

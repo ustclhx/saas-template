@@ -32,6 +32,10 @@ vi.mock('./marketing-shell.tsx', () => ({
 }))
 vi.mock('../analytics/track.ts', () => ({ trackEvent: vi.fn() }))
 
+import {
+  inspectPricingHtml,
+  offerPrices,
+} from '../../../../../scripts/deploy/check-pricing-html.mjs'
 import { Route } from '../../routes/pricing.tsx'
 import { PRICING_POLL_MS } from './pricing-data.ts'
 import { SNAPSHOT_RETRY_MS } from './pricing-live.ts'
@@ -132,8 +136,8 @@ afterEach(() => {
 // 关闭计费的项目没有定价页（路由 404）
 describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未确认', () => {
   const starts = [
-    ['预渲染的项目（还没读过目录）', { ...snapshot, providers: [], unread: true }],
-    ['保持动态的项目（服务端只有构建快照）', snapshot],
+    ['浏览器里还没读到过目录', { ...snapshot, providers: [], unread: true }],
+    ['服务端等不到正式目录（只有构建快照）', snapshot],
   ] as const
   const kinds = [
     ['both', 2, ['19.00', '190.00', '7.00']],
@@ -186,6 +190,34 @@ describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未
       expect(area()?.textContent).toContain(kind === 'packs' ? '$7' : '$19')
     },
   )
+
+  it.each([
+    ['both', ['19.00', '190.00', '7.00']],
+    ['subscriptions', ['19.00', '190.00']],
+    ['packs', ['7.00']],
+  ] as const)(
+    '%s：目录随页面到达时，首屏就有全部价格，看得见的金额与报价一致，不用再读一次',
+    async (kind, prices) => {
+      pricing.kind = kind
+      pricing.load.mockResolvedValue(catalogs[kind])
+      await openPricing()
+      const html = document.body.innerHTML
+      expect(offerPrices(html)).toEqual(prices)
+      // 发布后检查用同一个判断：年付价默认不展开，也要在页面文字里
+      expect(inspectPricingHtml(html)).toEqual({})
+      expect(pricing.read).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['没有公开套餐', []],
+    ['只有免费套餐', [{ ...plan('free', 'subscription'), credits: 0 }]],
+  ])('正式目录里%s：发布后检查认得出是还没建收费套餐', async (_name, plans) => {
+    pricing.load.mockResolvedValue({ plans, prices: [], providers })
+    await openPricing()
+    expect(empty() !== null).toBe(plans.length === 0)
+    expect(inspectPricingHtml(document.body.innerHTML)).toEqual({ empty: true })
+  })
 
   it('按小时重读后报价整份替换、状态区不重复播报；离开页面后不残留', async () => {
     pricing.load.mockResolvedValue(catalogs.subscriptions)

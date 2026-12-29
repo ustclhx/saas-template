@@ -340,6 +340,8 @@ function SubscriptionCard({
 }) {
   const locale = getLocale()
   const display = subscriptionDisplayPrice(plan, interval)
+  // 月付时把年付价格也写在页面上：不执行脚本的爬虫切换不了周期，报价数据里的每个价格都要看得到
+  const yearly = subscriptionDisplayPrice(plan, 'year')
   const free = !display && plan.key === 'free'
   const note = free
     ? m.pricing_page_note_free()
@@ -355,7 +357,11 @@ function SubscriptionCard({
                 locale,
               ),
             })
-          : m.pricing_page_note_monthly()
+          : yearly && yearly.interval === 'year'
+            ? m.pricing_page_note_monthly_or_yearly({
+                price: formatPrice(yearly.price.amount, yearly.price.currency, locale),
+              })
+            : m.pricing_page_note_monthly()
   return (
     <li
       className={cn(
@@ -618,16 +624,20 @@ const stateMessage = {
 } as const satisfies Record<PricingState, () => string>
 
 /**
- * 目录区。`data-pricing-state` 供构建检查确认静态页只有加载态（scripts/check-pricing-html.mjs）；
+ * 目录区。`data-pricing-state` 与正式目录里有价格的公开套餐数 `data-pricing-plans` 供发布后检查认出「读不到目录」
+ * 和「还没建要收费的套餐」（scripts/deploy/check-pricing-html.mjs）；
  * 读屏的状态区一直挂载，只在状态变化时更新文字，按小时的重读不会重复播报。
  * `ref` 用于手动重试后接住焦点：重试按钮随失败提示一起消失。
  */
 export function PricingBody({
   state,
+  plans,
   ref,
   children,
 }: {
   state: PricingState
+  /** 正式目录里有价格的公开套餐数；目录未确认时不传 */
+  plans?: number | undefined
   ref?: Ref<HTMLElement>
   children: ReactNode
 }) {
@@ -637,6 +647,7 @@ export function PricingBody({
       tabIndex={-1}
       aria-label={m.pricing_page_plans_label()}
       data-pricing-state={state}
+      data-pricing-plans={plans}
       className="px-4 pb-16 outline-none md:px-8"
     >
       <p role="status" className="sr-only">

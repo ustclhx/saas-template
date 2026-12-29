@@ -3,8 +3,11 @@ import { asc, desc, eq } from 'drizzle-orm'
 import { readProjectPricingData } from './pricing-catalog.project.ts'
 import type { PricingCatalog } from './pricing-data.ts'
 
-/** 读库截止：超时的读取结果作废（不进内存、不写共享缓存），确认写的等待时间据此计算（pricing-cache.server.ts）。 */
-export const PRICING_READ_TIMEOUT_MS = 3000
+/**
+ * 读库截止：超时的读取结果作废（不进内存、不写共享缓存），确认写的等待时间据此计算（pricing-cache.server.ts）。
+ * 比请求愿意等的 3 秒（CATALOG_WAIT_MS）长：请求先返回加载态后，这次读库还能在后台完成并写缓存。
+ */
+export const PRICING_READ_TIMEOUT_MS = 5000
 
 /** 目录读取所在的只读事务：套餐、价格与项目附加数据出自同一个数据库快照。 */
 export type PricingReader = Parameters<Parameters<Database['transaction']>[0]>[0]

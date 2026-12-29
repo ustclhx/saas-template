@@ -39,7 +39,9 @@ if (role === 'migrate') {
 if (role === 'postgres' && !fs.existsSync('/state/task')) fs.writeFileSync('/state/task', 'fixture-pending-task\n')
 let server
 if (role === 'web' || role === 'jobs') {
-  server = http.createServer((_request, response) => {
+  server = http.createServer((request, response) => {
+    // 夹具没有定价页：发布后的价格检查应写明跳过
+    if (request.url === '/pricing') {response.writeHead(404); response.end(); return}
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify({status: 'ok', version: role === 'web' && process.env.FIXTURE_OLD_SHA || version,
       db: {status: 'up'}, cache: {status: 'up'}, queue: {status: 'up'}, scheduler: {status: 'up'},

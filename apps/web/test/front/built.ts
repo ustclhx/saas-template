@@ -6,10 +6,11 @@ import { newId } from '@saas/shared'
 import { createEmailVerificationToken } from 'better-auth/api'
 import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/check-pricing-html.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
 import { REPLY } from './model.ts'
-import { modelKey, seedChat } from './seed.ts'
+import { modelKey, seedChat, seedPricing } from './seed.ts'
 
 // 构建产物上的前置与主 Worker（run.mjs 起好环境后运行）。除注明的以外，请求都发给前置。
 
@@ -76,8 +77,11 @@ async function member() {
 type Member = Awaited<ReturnType<typeof member>>
 let user: Member
 let modelId = ''
+let publicAmounts: string[] = []
 
 beforeAll(async () => {
+  const [provider] = templateConfig.billing.providers
+  if (templateConfig.billing.enabled && provider) publicAmounts = await seedPricing(sql, provider)
   user = await member()
   modelId = await seedChat(sql, db, user.workspaceId)
 })
@@ -169,11 +173,36 @@ describe('静态内容', () => {
   })
 })
 
-const authPages = prerenderedAuthPages(
-  templateConfig.i18n.enabled ? templateConfig.i18n.locales : [templateConfig.i18n.defaultLocale],
-  templateConfig.i18n.defaultLocale,
-  templateConfig,
-)
+const locales = templateConfig.i18n.enabled
+  ? templateConfig.i18n.locales
+  : [templateConfig.i18n.defaultLocale]
+describe('定价页', () => {
+  const pages = locales.map((locale) =>
+    locale === templateConfig.i18n.defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
+  )
+
+  it
+    .skipIf(!templateConfig.billing.enabled)
+    .each(
+      pages.flatMap((page) =>
+        ['CCBot/2.0', 'GPTBot/1.4', 'ChatGPT-User/1.0'].map((ua) => [page, ua]),
+      ),
+    )('%s：不执行脚本的 %s 看得到全部公开套餐的价格，报价与页面一致', async (page, agent) => {
+    const response = await visit(page, { headers: { 'user-agent': agent } })
+    const html = await response.text()
+    expect(response.status).toBe(200)
+    expect(offerPrices(html).sort()).toEqual(publicAmounts)
+    expect(inspectPricingHtml(html)).toEqual({})
+  })
+
+  it.skipIf(templateConfig.billing.enabled).each(pages)('关闭计费时 %s 是 404', async (page) => {
+    const response = await visit(page)
+    await response.body?.cancel()
+    expect(response.status).toBe(404)
+  })
+})
+
+const authPages = prerenderedAuthPages(locales, templateConfig.i18n.defaultLocale, templateConfig)
 // 清单为空（全部保持动态）的项目没有静态的登录类页面
 describe.skipIf(authPages.length === 0)('预渲染的登录、注册、忘记密码页', () => {
   it.each(authPages)(

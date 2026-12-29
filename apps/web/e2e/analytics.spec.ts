@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
-import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
 import {
   fillMessage,
   fixtureDb,
@@ -105,11 +104,9 @@ test('定价页有站点导航，CTA 未登录经登录页；首页 CTA 到注�
   await expect(page.locator('footer')).toBeVisible()
   if (templateConfig.billing.enabled) {
     await hydrated(page)
-    // 保持动态的项目首屏是服务端读到的目录，经站内跳转重新读取才换成上面的固定目录
-    if (!isPricingPrerendered(templateConfig)) {
-      await page.locator('header a[href$="/blog"]').first().click()
-      await page.locator('header a[href$="/pricing"]').first().click()
-    }
+    // 首屏是服务端读到的目录，经站内跳转重新读取才换成上面的固定目录
+    await page.locator('header a[href$="/blog"]').first().click()
+    await page.locator('header a[href$="/pricing"]').first().click()
     await expect(pricingArea(page, 'ready')).toBeVisible({ timeout: 20_000 })
     await page
       .getByRole('link', {

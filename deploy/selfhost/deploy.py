@@ -16,12 +16,20 @@ import uuid
 
 sys.dont_write_bytecode = True
 
-from health import SHA, public_probe, wait_health
+from health import SHA, check_pricing, public_probe, wait_health
 from release.bundle import image_env, verify_bundle
 
 
 class DeploymentError(Exception):
     pass
+
+
+class PricingError(DeploymentError):
+    """新版本已发布成功，只是定价页的 HTML 里看不到价格。"""
+
+
+# 退出码单独一个：远端据此知道版本已经发布，不提示回滚
+PRICING_EXIT = 3
 
 
 def run(args, *, env=None, cwd=None, timeout=180, input=None):
@@ -261,6 +269,19 @@ def local(args):
         state['successful'] = plan
         atomic_json(state_file, state)
         print(json.dumps({'event': 'selfhost.deploy.completed', 'target': target}), flush=True)
+    # 成功记录写完、锁放开之后才检查：失败不留下只发了一半的状态，也不挡回退。
+    # 退回到没有这项检查的旧版本时跳过。
+    if args.rollback and 'def check_pricing(' not in (bundle / 'health.py').read_text():
+        print(json.dumps({'event': 'selfhost.pricing.skipped', 'reason': '退回的旧版本没有定价页价格检查'},
+                         ensure_ascii=False), flush=True)
+        return
+    base_url = compose.config['services']['web']['environment']['APP_URL'].rstrip('/')
+    problems = check_pricing(base_url, env=compose.env)
+    if problems:
+        raise PricingError('；'.join([
+            ('已经退回到目标版本并在运行' if args.rollback else '新版本已经发布并在运行，不会自动退回') + '；只是不执行脚本的访客和爬虫在定价页看不到价格', *problems,
+            f'先查 {base_url}/api/health 的 db.status、web 日志里的 pricing.database_unavailable 与 pricing.cache_unavailable、后台公开套餐的价格',
+            f'修好后不用重新发布，在仓库里单独重跑：node scripts/deploy/check-pricing-html.mjs {base_url}']))
 
 
 def remote(args):
@@ -292,12 +313,16 @@ def remote(args):
                 command += ['--env-file', name]
             # 遥端只输出脱敏入口事件；认证沿用操作者配置，不忽略host key。
             result = subprocess.run(ssh + [shlex.join(command)], timeout=1800)
+            if result.returncode == PRICING_EXIT:
+                raise PricingError('新版本已经发布并在运行；定价页检查没通过，原因见上一条')
             if result.returncode:
                 raise DeploymentError('remote deployment failed')
         finally:
             run(ssh + [shlex.join(['rm', '-rf', '--', incoming])])
         return
     result = subprocess.run(ssh + [shlex.join(command)], timeout=1800)
+    if result.returncode == PRICING_EXIT:
+        raise PricingError('已经退回并在运行；定价页检查没通过，原因见上一条')
     if result.returncode:
         raise DeploymentError('remote rollback failed')
 
@@ -321,6 +346,10 @@ def main():
         if not SHA.fullmatch(args.rollback or args.sha) or not 1 <= args.health_timeout <= 900:
             raise DeploymentError('invalid full SHA or health window')
         local(args) if args.local else remote(args)
+    except PricingError as error:
+        print(json.dumps({'event': 'selfhost.pricing.failed', 'target': args.rollback or args.sha, 'reason': str(error)},
+                         ensure_ascii=False), file=sys.stderr)
+        return PRICING_EXIT
     except (DeploymentError, ValueError, TypeError, KeyError, OSError, StopIteration, subprocess.SubprocessError) as error:
         reason = str(error) if isinstance(error, DeploymentError) else 'invalid release, runtime config or state; details withheld'
         print(json.dumps({'event': 'selfhost.deploy.failed', 'target': args.rollback or args.sha, 'reason': reason}), file=sys.stderr)

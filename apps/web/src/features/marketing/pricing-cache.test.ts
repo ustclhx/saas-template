@@ -4,16 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
-import { readMarketingPricing } from './pricing.server.ts'
 import {
   ADMIN_CONFIRM_DELAY_MS,
   CATALOG_REFRESH_MS,
+  CATALOG_WAIT_MS,
   createPricingCache,
   type PricingCacheEntry,
   REFRESH_RETRY_MS,
 } from './pricing-cache.server.ts'
 import type { PricingCatalog } from './pricing-data.ts'
 import { PROJECT_PRICING_KIND } from './pricing-kind.project.ts'
+import { PRICING_READ_TIMEOUT_MS } from './pricing-read.ts'
 
 vi.mock('./pricing-snapshot.ts', async () => {
   const { examplePricingCatalog } = await import('../../../scripts/pricing-snapshot.ts')
@@ -435,7 +436,7 @@ describe('公开定价目录缓存', () => {
     expect(nameOf(await cache.read(runtime, snapshot))).toBe('A')
   })
 
-  it('共享读取挂起时 500 毫秒内返回快照并调度刷新；刷新时仍读不到共享副本就不盲写', async () => {
+  it('共享缓存故障但数据库正常：500 毫秒后不再等它，等读库给出目录；刷新时仍读不到共享副本就不盲写', async () => {
     vi.useFakeTimers()
     const store = sharedStore()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -443,13 +444,103 @@ describe('公开定价目录缓存', () => {
     const cache = createPricingCache(Date.now, async () => catalogOf('A'))
     const { runtime, tasks } = runtimeOf(store.cache)
     const result = cache.read(runtime, snapshot)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(await result).toBe(snapshot)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(nameOf(await result)).toBe('A')
     expect(tasks).toHaveLength(1)
     expect(warn.mock.calls.flat().join(' ')).toContain('pricing.cache_unavailable')
     await vi.advanceTimersByTimeAsync(500)
     await tasks[0]
     expect(store.put).not.toHaveBeenCalled()
+  })
+
+  // 价格随 HTML 返回（add-front-worker design §7.2）：只有手上完全没有正式目录时才等读库
+  describe('手上没有任何目录时等读库', () => {
+    /** 过 `ms` 毫秒给出结果的读库 */
+    const slowRead = (ms: number, result: () => PricingCatalog = () => catalogOf('A')) =>
+      vi.fn(() => new Promise<PricingCatalog>((resolve) => setTimeout(() => resolve(result()), ms)))
+    /** 记下读取结果是什么时候返回的 */
+    const timed = (run: Promise<PricingCatalog>) => {
+      const started = Date.now()
+      return run.then((catalog) => ({ catalog, ms: Date.now() - started }))
+    }
+
+    it('读库给出目录就返回；并发请求共用这一次读库', async () => {
+      vi.useFakeTimers()
+      const store = sharedStore()
+      const readCatalog = slowRead(800)
+      const cache = createPricingCache(Date.now, readCatalog)
+      const { runtime } = runtimeOf(store.cache)
+      const early = [1, 2, 3].map(() => timed(cache.read(runtime, snapshot)))
+      await vi.advanceTimersByTimeAsync(400)
+      const late = timed(cache.read(runtime, snapshot))
+      await vi.advanceTimersByTimeAsync(500)
+      for (const { catalog, ms } of await Promise.all(early)) {
+        expect(nameOf(catalog)).toBe('A')
+        expect(ms).toBeLessThan(900)
+      }
+      expect((await late).ms).toBeLessThan(500)
+      expect(readCatalog).toHaveBeenCalledTimes(1)
+      expect(names(store.current())).toBe('A')
+    })
+
+    it('读库超过上限：3 秒含读共享缓存的时间，先给快照态；读库在后台完成并写共享缓存', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const store = sharedStore()
+      // 第一次读共享缓存挂起（占去 0.5 秒），之后恢复
+      store.get.mockReturnValueOnce(new Promise(() => {}))
+      const readCatalog = slowRead(4000)
+      const cache = createPricingCache(Date.now, readCatalog)
+      const { runtime, tasks } = runtimeOf(store.cache)
+      const first = timed(cache.read(runtime, snapshot))
+      await vi.advanceTimersByTimeAsync(2000)
+      // 后来的请求不从头再等满一轮：读库是第 0.5 秒开始的，最多等到第 3.5 秒
+      const second = timed(cache.read(runtime, snapshot))
+      await vi.advanceTimersByTimeAsync(2000)
+      const [a, b] = [await first, await second]
+      expect([a.catalog, b.catalog]).toEqual([snapshot, snapshot])
+      expect(a.ms).toBeLessThanOrEqual(CATALOG_WAIT_MS + 50)
+      expect(b.ms).toBeLessThanOrEqual(1550)
+      // 读库自己的截止（5 秒）还没到，照常完成并写入，下一位访客直接看到价格
+      await vi.advanceTimersByTimeAsync(1000)
+      await Promise.all(tasks)
+      expect(readCatalog).toHaveBeenCalledTimes(1)
+      expect(names(store.current())).toBe('A')
+      expect(nameOf(await cache.read(runtime, snapshot))).toBe('A')
+      expect(PRICING_READ_TIMEOUT_MS).toBeGreaterThan(CATALOG_WAIT_MS)
+    })
+
+    it('数据库不可用：一失败就给快照态；之后 60 秒内直接返回，不等也不再读库', async () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const readCatalog = vi.fn(async (): Promise<PricingCatalog> => {
+        throw new Error('connect ECONNREFUSED')
+      })
+      const cache = createPricingCache(Date.now, readCatalog)
+      const { runtime } = runtimeOf(sharedStore().cache)
+      const first = timed(cache.read(runtime, snapshot))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await first).toMatchObject({ catalog: snapshot, ms: expect.closeTo(0, -2) })
+      for (const wait of [0, 30_000, 29_000]) {
+        await vi.advanceTimersByTimeAsync(wait)
+        // 不推进时钟也能返回：没有在等
+        const { catalog, ms } = await timed(cache.read(runtime, snapshot))
+        expect([catalog, ms]).toEqual([snapshot, 0])
+      }
+      expect(readCatalog).toHaveBeenCalledTimes(1)
+    })
+
+    it('手上有目录时，哪怕早已过期、数据库又挂着，也不等', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(100 * CATALOG_REFRESH_MS)
+      const store = sharedStore({ catalog: catalogOf('old'), fetchedAt: 0 })
+      const readCatalog = vi.fn(() => new Promise<PricingCatalog>(() => {}))
+      const cache = createPricingCache(Date.now, readCatalog)
+      const { runtime } = runtimeOf(store.cache)
+      const { catalog, ms } = await timed(cache.read(runtime, snapshot))
+      expect([nameOf(catalog), ms]).toEqual(['old', 0])
+      expect(readCatalog).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('共享写入挂起时记录告警并释放刷新标记，到期后可再次刷新', async () => {
@@ -459,7 +550,10 @@ describe('公开定价目录缓存', () => {
     store.put.mockReturnValueOnce(new Promise(() => {}))
     const cache = createPricingCache(Date.now, async () => catalogOf('A'))
     const { runtime, tasks } = runtimeOf(store.cache)
-    expect(await cache.read(runtime, snapshot)).toBe(snapshot)
+    // 目录到手就返回，不等写共享缓存
+    const first = cache.read(runtime, snapshot)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(nameOf(await first)).toBe('A')
     await vi.advanceTimersByTimeAsync(500)
     await expect(tasks[0]).resolves.toBeUndefined()
     expect(warn.mock.calls.flat().join(' ')).toContain('pricing.cache_unavailable')
@@ -485,20 +579,25 @@ function fakeDb(rows: { plans?: unknown[]; prices?: unknown[] } | 'hang') {
 }
 
 describe('公开定价读取（readMarketingPricing）', () => {
-  it('首次无缓存且读库挂起时，页面在数据库超时前返回快照态，不下发示例套餐与金额', async () => {
+  it('首次无缓存且读库挂起时，页面最多等 3 秒就返回快照态，不下发示例套餐与金额', async () => {
     vi.useFakeTimers()
+    // 模块级缓存在加载时取 Date.now：装好假时钟后重新加载一份
+    vi.resetModules()
+    const { readMarketingPricing } = await import('./pricing.server.ts')
     const store = sharedStore()
     const { runtime, tasks } = runtimeOf(store.cache)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const result = await readMarketingPricing({
+    const reading = readMarketingPricing({
       ...runtime,
       db: fakeDb('hang'),
       config: { PAYMENT_MODE: 'test' } as WebRuntime['config'],
     })
+    await vi.advanceTimersByTimeAsync(CATALOG_WAIT_MS + 50)
+    const result = await reading
     expect(result).toMatchObject({ plans: [], prices: [], snapshot: true })
     expect(tasks).toHaveLength(1)
     expect(warn.mock.calls.flat().join(' ')).not.toContain('pricing.database_unavailable')
-    await vi.advanceTimersByTimeAsync(3000)
+    await vi.advanceTimersByTimeAsync(PRICING_READ_TIMEOUT_MS - CATALOG_WAIT_MS)
     await expect(tasks[0]).resolves.toBeUndefined()
     expect(warn.mock.calls.flat().join(' ')).toContain('pricing.database_unavailable')
     expect(store.put).not.toHaveBeenCalled()
@@ -506,7 +605,7 @@ describe('公开定价读取（readMarketingPricing）', () => {
 
   // 可买状态按项目配置的第一个支付渠道断言；没有渠道时刷新照常补齐缓存，价格始终不可买。
   // 关闭计费由公开接口的 withBilling 拦住，本函数只看渠道：关闭计费但保留渠道的项目（如全关副本）这里仍可买
-  it('共享缓存为空时标记快照态，后台刷新补齐后按实时目录给出可买状态', async () => {
+  it('共享缓存为空时等读库，第一次就按实时目录给出金额与可买状态，并写进共享缓存', async () => {
     // 模块级缓存实例与其他用例隔离：重新加载一份
     vi.resetModules()
     const { readMarketingPricing } = await import('./pricing.server.ts')
@@ -539,8 +638,8 @@ describe('公开定价读取（readMarketingPricing）', () => {
       ],
     })
     const first = await readMarketingPricing({ ...runtime, db, config })
-    expect(first.snapshot).toBe(true)
-    expect(first.prices.every((price) => !price.available)).toBe(true)
+    expect('snapshot' in first).toBe(false)
+    expect(first.prices).toMatchObject([{ id: 'price-live', available: channel !== undefined }])
     await tasks[0]
     expect(store.current()?.catalog.plans).toMatchObject([{ id: 'plan-live' }])
     const second = await readMarketingPricing({ ...runtime, db, config })

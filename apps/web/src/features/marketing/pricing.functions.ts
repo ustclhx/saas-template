@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
+import { setResponseHeader } from '@tanstack/react-start/server'
 import { withBilling } from '../../server/feature-gates.ts'
 import { publicRead } from '../../server/public-read.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
@@ -14,5 +15,8 @@ export const getMarketingPricing = createServerFn({ method: 'GET' })
   }))
   .handler(async ({ data }) => {
     const { readMarketingPricing } = await import('./pricing.server.ts')
-    return readMarketingPricing(getWebRuntime(), data)
+    const pricing = await readMarketingPricing(getWebRuntime(), data)
+    // 没有价格的加载态不能留在边缘或浏览器缓存里：定价页的 HTML 与重读接口都不缓存
+    if (pricing.snapshot) setResponseHeader('cache-control', 'no-store')
+    return pricing
   })

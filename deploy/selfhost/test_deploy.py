@@ -1,7 +1,11 @@
+import contextlib
 import datetime
+import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -104,6 +108,76 @@ class HealthTest(unittest.TestCase):
             self.assertFalse(health.ready(value, A))
 
 
+def pricing_html(body, state='ready', plans='1', links=''):
+    count = '' if plans is None else f' data-pricing-plans="{plans}"'
+    return (f'<head><link rel="canonical" href="https://main.example/pricing"/>{links}</head>'
+            f'<section data-pricing-state="{state}"{count}>{body}</section>')
+
+
+def pricing_offers(*prices):
+    return ('<script type="application/ld+json">'
+            + json.dumps({'offers': [{'@type': 'Offer', 'price': price} for price in prices]}) + '</script>')
+
+
+PRICED = pricing_html('<p>$<b>19</b></p><p>1.900,00&nbsp;€</p>' + pricing_offers('19.00', '1900.00'))
+LOADING = pricing_html('<p>Loading</p>', 'loading', None)
+LINKS = ''.join(f'<link rel="alternate" hreflang="{name}" href="{url}"/>' for name, url in [
+    ('en', 'https://main.example/pricing'), ('zh', 'https://main.example/zh/pricing'),
+    ('fr', 'https://other.example/fr/pricing')])
+
+
+class PricingTest(unittest.TestCase):
+    def check(self, pages):
+        visits, lines = [], []
+
+        def fetch(url, _timeout, _env, _limit):
+            path = url.removeprefix('https://site.example')
+            visits.append(path)
+            steps = pages.get(path, [(404, b'')])
+            step = steps.pop(0) if len(steps) > 1 else steps[0]
+            return (200, step.encode()) if isinstance(step, str) else step
+
+        problems = health.check_pricing('https://site.example', attempts=3, interval=0, fetch=fetch, write=lines.append)
+        return problems, visits, [json.loads(line) for line in lines]
+
+    def test_retries_until_prices_appear_and_checks_every_locale_of_this_site(self):
+        full = PRICED.replace('</head>', LINKS + '</head>')
+        problems, visits, events = self.check({'/pricing': [None, LOADING, full], '/zh/pricing': [full]})
+        self.assertEqual((problems, visits), ([], ['/pricing', '/pricing', '/pricing', '/zh/pricing']))
+        self.assertEqual(events, [{'event': 'selfhost.pricing.ready'}])
+
+    def test_persistent_loading_or_one_locale_without_prices_fails(self):
+        problems, visits, _ = self.check({'/pricing': [LOADING]})
+        self.assertEqual((len(problems), len(visits)), (1, 3))
+        self.assertIn('读不到正式目录', problems[0])
+        problems, _, _ = self.check({'/pricing': [PRICED.replace('</head>', LINKS + '</head>')],
+                                     '/zh/pricing': [pricing_html(pricing_offers('19.00'))]})
+        self.assertEqual(problems, ['/zh/pricing：页面文字里看不到这些报价：19.00'])
+
+    def test_no_pricing_page_or_no_priced_plan_is_an_explicit_skip(self):
+        for pages in [{}, {'/pricing': [pricing_html('', plans='0')]}]:
+            problems, _, events = self.check(pages)
+            self.assertEqual((problems, [event['event'] for event in events]), ([], ['selfhost.pricing.skipped']))
+            self.assertTrue(events[0]['reason'])
+
+    @unittest.skipUnless(shutil.which('node'), 'node unavailable')
+    def test_same_verdict_as_the_repository_script(self):
+        samples = [PRICED, LOADING, pricing_html('', plans='0'), pricing_html('<p>$19</p>'),
+                   pricing_html('<p>$199</p>' + pricing_offers('19.00')),
+                   pricing_html('<p>$19</p><script>"$190"</script>' + pricing_offers('19.00', '190.00')),
+                   pricing_html("<p>CHF 1’234.50</p>" + pricing_offers('1234.50'))]
+        script = Path(__file__).resolve().parents[2] / 'scripts/deploy/check-pricing-html.mjs'
+        program = (f'import {{inspectPricingHtml}} from {json.dumps(script.as_uri())};'
+                   'let input="";for await(const part of process.stdin)input+=part;'
+                   'console.log(JSON.stringify(JSON.parse(input).map((html)=>inspectPricingHtml(html))))')
+        output = subprocess.run(['node', '--input-type=module', '-e', program], input=json.dumps(samples),
+                                capture_output=True, text=True, timeout=30, check=True).stdout
+        for sample, result in zip(samples, json.loads(output), strict=True):
+            state, reason = health.inspect_pricing_html(sample)
+            expected = {'problem': {'problem': reason}, 'empty': {'empty': True}, 'ready': {}}[state]
+            self.assertEqual(result, expected, sample)
+
+
 class ComposeTest(unittest.TestCase):
     def test_verified_external_s3_plan_accepts_digit_filename_but_rejects_unlisted_files(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -168,7 +242,12 @@ class DeployTest(unittest.TestCase):
                         patch.object(deploy, 'verify_bundle', lambda path, sha, **_: self.releases[sha]),
                         patch.object(deploy, 'import_bundle', lambda directory, path, sha, _: (directory / 'releases' / sha, self.releases[sha])),
                         patch.object(deploy, 'run', lambda *_args, **_: json.dumps([{'Config': {'Labels': {'org.opencontainers.image.revision': B}}}])),
-                        patch.object(deploy, 'wait_health', return_value=True)]
+                        patch.object(deploy, 'wait_health', return_value=True),
+                        patch.object(deploy, 'check_pricing', side_effect=lambda *_args, **_: self.pricing)]
+        self.pricing = []
+        for sha in [A, B]:
+            (self.directory / 'releases' / sha).mkdir()
+            (self.directory / 'releases' / sha / 'health.py').write_text('def check_pricing(\n')
         for mock in self.patches:
             mock.start()
         self.addCleanup(self.tmp.cleanup)
@@ -188,6 +267,33 @@ class DeployTest(unittest.TestCase):
         state = json.loads(self.statefile.read_text())
         self.assertEqual(state['successful']['sha'], B)
         self.assertEqual(state['previous']['sha'], A)
+
+    def test_missing_prices_fail_after_release_is_recorded_and_never_suggest_rollback(self):
+        self.pricing = ['/zh/pricing：缺价格']
+        with self.assertRaises(deploy.PricingError) as raised:
+            deploy.local(self.args)
+        for part in ['已经发布', '不会自动退回', '/zh/pricing：缺价格', '/api/health', '不用重新发布', 'check-pricing-html.mjs https://example.com']:
+            self.assertIn(part, str(raised.exception))
+        # 版本已经记成功，之后仍能照常退回
+        state = json.loads(self.statefile.read_text())
+        self.assertEqual((state['successful']['sha'], state['previous']['sha']), (B, A))
+        argv = ['deploy.py', '--local', '--dir', str(self.directory), '--sha', B, '--bundle', str(self.directory), '--fixture']
+        errors = io.StringIO()
+        with patch.object(sys, 'argv', argv), contextlib.redirect_stderr(errors):
+            self.assertEqual(deploy.main(), deploy.PRICING_EXIT)
+        self.assertIn('selfhost.pricing.failed', errors.getvalue())
+        self.assertNotIn('Rollback', errors.getvalue())
+
+    def test_rollback_to_release_without_pricing_check_is_an_explicit_skip(self):
+        deploy.atomic_json(self.statefile, {'project': 'isolated', 'successful': self.plan, 'attempted': {**self.plan, 'sha': B}})
+        (self.directory / 'releases' / A / 'health.py').write_text('def wait_health(\n')
+        self.pricing = ['不该检查']
+        self.args.rollback, self.args.sha, self.args.bundle = A, None, None
+        output = io.StringIO()
+        with patch.object(deploy, 'run', return_value=json.dumps([{'Config': {'Labels': {'org.opencontainers.image.revision': A}}}])), \
+                contextlib.redirect_stdout(output):
+            deploy.local(self.args)
+        self.assertIn('selfhost.pricing.skipped', output.getvalue())
 
     def test_pull_failure_does_not_stop_apps_or_change_success_record(self):
         before = self.statefile.read_text()
@@ -269,7 +375,7 @@ class RuntimeRecordTest(unittest.TestCase):
                 for sha in [A, B]:
                     bundle = directory / 'releases' / sha
                     bundle.mkdir(parents=True)
-                    for name in ['compose.yaml', '.env.example']:
+                    for name in ['compose.yaml', '.env.example', 'health.py']:
                         (bundle / name).write_bytes((source / name).read_bytes())
                 # 当前 .env：名单已换人，救援开关已删除
                 (directory / '.env').write_text((source / '.env.example').read_text()
@@ -302,6 +408,7 @@ class RuntimeRecordTest(unittest.TestCase):
                                        bundle=None if rollback else str(directory), fixture=True, compose_file=[],
                                        env_file=[], health_timeout=1)
                 with patch.object(deploy, 'run', run), patch.object(deploy, 'wait_health', return_value=True), \
+                        patch.object(deploy, 'check_pricing', return_value=[]), \
                         patch.object(deploy, 'verify_bundle', lambda _path, sha, **_: releases[sha]), \
                         patch.object(deploy, 'import_bundle',
                                      lambda root, _path, sha, _fixture: (root / 'releases' / sha, releases[sha])):

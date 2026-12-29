@@ -46,6 +46,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     environment: staging
+    outputs:
+      sha: ${{ env.DEPLOY_SHA }}
+      url: ${{ env.STAGING_URL }}
     env:
       DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
       STAGING_URL: https://staging-app.ezarouter.cc
@@ -231,3 +234,30 @@ jobs:
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
         run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" finalize
+
+  # 全部程序发布、核对与冒烟之后单独跑：不执行脚本，各语言定价页的 HTML 里都要有价格（openspec marketing-site「公开定价页」）。
+  # 失败时线上已经是新版本、不会退回，只重跑这一个任务即可（gh run rerun <id> --failed）。
+  # 脚本取自目标提交：退回到没有这项检查的旧版本时跳过，不挡回退。
+  pricing:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.deploy.outputs.sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check prices in pricing page HTML
+        env:
+          SITE_URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          script=scripts/deploy/check-pricing-html.mjs
+          if [ ! -f "$script" ]; then
+            echo '::notice::定价页价格检查：跳过，发布的是没有这项检查的旧版本'
+            exit 0
+          fi
+          node "$script" "$SITE_URL"

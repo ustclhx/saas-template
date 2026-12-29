@@ -18,6 +18,7 @@
         "$TURBO_ROOT$/scripts/production/check-wrangler-envs.*",
         "$TURBO_ROOT$/scripts/deploy/front-binding.*",
         "$TURBO_ROOT$/scripts/sentry-node-maps.mjs",
+        "$TURBO_ROOT$/scripts/deploy/check-pricing-html.*",
         // 启用插件的源码只经生成的注册文件（scripts/plugins）进入构建与类型检查
         "$TURBO_ROOT$/plugins/**",
         "!$TURBO_ROOT$/plugins/*/node_modules/**",
