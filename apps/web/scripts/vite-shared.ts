@@ -21,6 +21,7 @@ import {
   prerenderEntryPages,
   prerenderRules,
 } from '../src/features/marketing/prerender.ts'
+import { clientAnalytics } from './client-analytics.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
 import { clientTemplateConfig } from './client-template-config.ts'
 import { activeLocales, i18nMessages } from './i18n-project.ts'
@@ -67,6 +68,7 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     publicReadFunctionIds(),
     ...(target === 'node' ? [nodePluginRegistry()] : []),
     clientTemplateConfig(templateConfigFile, templateConfig),
+    clientAnalytics(templateConfig),
     clientPureSchemas(),
     tailwindcss(),
     i18nMessages({

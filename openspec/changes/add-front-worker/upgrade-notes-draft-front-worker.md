@@ -196,6 +196,12 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 对你的影响：没有构建前生成步骤的项目不受影响。
 - 要你做什么：把构建前的生成步骤改成这个文件里的插件，在它的 `config` 钩子里生成，再删掉 `package.json` 里的前置命令；以前直接改 `vite.config.ts` 或 `vite-shared.ts` 加插件的，也可以移过来。生成步骤一次构建会执行多次，要能重复运行；脚本放在 `apps/web/scripts/` 里。生成的公开路径（如 `/data/*`）还没登记的，加进 `apps/web/src/server/static-files.ts` 的 `STATIC_FILES`。改完删掉已生成的文件，直接运行 `pnpm --filter @saas/web exec vite dev`，确认那些地址能打开。
 
+### 没启用的统计代码不再下载给访客
+
+- 发生了什么：PostHog、Clarity 和 Cloudflare 自带统计即使没有启用，它们的接入代码也会随首页下载。
+- 现在：正式构建按 `template.config.ts` 去掉没启用的那几项，首页脚本更小。启用任何一项时，统计行为和页面安全策略与以前一样。
+- 对你的影响：不用做什么。项目自己改过 `apps/web/src/features/analytics/` 里 `client.ts`、`track.ts`、`head.ts` 或 `analytics.tsx` 的，同步时可能要合并。
+
 ## 数据库变更
 
 无

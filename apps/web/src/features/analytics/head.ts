@@ -6,6 +6,7 @@ import {
   TOKEN_QUERY_PATTERN,
 } from '@saas/shared/route-path'
 import { isAppAreaPath } from '../i18n/app-area.ts'
+import { CLOUDFLARE_BUNDLED } from './bundled.ts'
 import { pvuvHeadScript } from './pvuv.ts'
 
 const NOT_TRACKED = /^\/(?:admin|api)(?:\/|$)/
@@ -85,11 +86,14 @@ export function analyticsHeadScripts(
   /** pvuv 按访客实际地址判断（page-path.isomorphic.ts），不给时同 pathname */
   pvuvPathname = pathname,
   /** 这份文档能否带 Cloudflare 脚本（page-path.isomorphic.ts 的 cloudflareAllowed），不给时按 pathname 判断 */
-  beaconAllowed = !isTokenAddress(pathname),
+  beaconAllowed = CLOUDFLARE_BUNDLED && !isTokenAddress(pathname),
 ) {
   return [
     ...(plausible && !NOT_TRACKED.test(pathname) ? [plausibleScript(plausible)] : []),
-    ...(isAppAreaPath(pathname) || !beaconAllowed || !config.analytics.cloudflareToken.trim()
+    ...(!CLOUDFLARE_BUNDLED ||
+    isAppAreaPath(pathname) ||
+    !beaconAllowed ||
+    !config.analytics.cloudflareToken.trim()
       ? []
       : [
           { children: cloudflareGuardScript() },
