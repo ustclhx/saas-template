@@ -1,5 +1,5 @@
 import { DBOS, Error as DBOSErrors } from '@dbos-inc/dbos-sdk'
-import { AppError, withoutDatabaseDetails } from '@saas/shared'
+import { AppError } from '@saas/shared'
 import { withLogContext } from '@saas/shared/log'
 import {
   type JsonValue,
@@ -8,6 +8,7 @@ import {
   type WorkflowStepEvent,
   type WorkflowStepOptions,
 } from '../workflow.ts'
+import { storedMessage } from '../workflow-failure.ts'
 import type { NodeJobEngine } from './job-engine.ts'
 import { waitForNodeWorkflowEvent } from './workflow-events.ts'
 import { jsonValue } from './workflow-json.ts'
@@ -42,9 +43,8 @@ function retryDelay(options: WorkflowStepOptions, retry: number): number {
 }
 
 function serializeFailure(value: unknown): StepFailure {
-  // 失败原因写进检查点，数据库异常只留错误类型
-  const safe = withoutDatabaseDetails(value)
-  const error = safe instanceof Error ? safe : new Error(String(safe))
+  // 类型、业务码与状态按原异常判断，只有写进检查点的说明换成可保存的
+  const error = value instanceof Error ? value : new Error(String(value), { cause: value })
   return {
     kind:
       error instanceof NonRetryableError
@@ -53,7 +53,7 @@ function serializeFailure(value: unknown): StepFailure {
           ? 'app'
           : 'error',
     name: error.name,
-    message: error.message,
+    message: storedMessage(error),
     code: 'code' in error && typeof error.code === 'string' ? error.code : null,
     status: error instanceof AppError ? error.status : null,
     ...(error instanceof AppError && !error.expose && { expose: false as const }),

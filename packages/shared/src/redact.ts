@@ -154,24 +154,43 @@ type ConsoleMethod = 'log' | 'info' | 'warn' | 'error' | 'debug'
 // 不依赖运行环境的 console 类型（部分包的编译配置不含 DOM / Node 类型）
 type ConsoleLike = Record<ConsoleMethod, (...args: unknown[]) => void>
 
+/** 普通异常里可以照常输出的标量字段；数据库异常的错误码已在 message 里 */
+const CONSOLE_FIELDS = ['code', 'status', 'statusCode', 'errno', 'syscall'] as const
+const installed = new WeakMap<ConsoleLike, () => void>()
+
+function consoleError(error: Error): unknown {
+  const safe = redact(error) as Record<string, unknown>
+  if (isDatabaseError(error)) return safe
+  const source = error as unknown as Record<string, unknown>
+  for (const field of CONSOLE_FIELDS)
+    if (typeof source[field] === 'string' || typeof source[field] === 'number')
+      safe[field] = source[field]
+  return safe
+}
+
 /**
  * 直接写到控制台的异常（框架与第三方库的 console.error(error)）与结构化日志同样脱敏：Error 参数先过 `redact`，
- * 其余参数原样。服务端入口加载时调用一次；返回还原函数。
+ * 其余参数原样。服务端入口加载时调用；同一个控制台重复调用只装一次，返回同一个还原函数。
  */
 export function redactConsoleErrors(
   target: ConsoleLike = (globalThis as unknown as { console: ConsoleLike }).console,
 ): () => void {
+  const existing = installed.get(target)
+  if (existing) return existing
   const methods: ConsoleMethod[] = ['log', 'info', 'warn', 'error', 'debug']
   const originals = methods.map((method) => [method, target[method]] as const)
   for (const [method, original] of originals)
     target[method] = (...args: unknown[]) =>
       original.apply(
         target,
-        args.map((arg) => (arg instanceof Error ? redact(arg) : arg)),
+        args.map((arg) => (arg instanceof Error ? consoleError(arg) : arg)),
       )
-  return () => {
+  const restore = () => {
     for (const [method, original] of originals) target[method] = original
+    installed.delete(target)
   }
+  installed.set(target, restore)
+  return restore
 }
 
 /** 把控制台输出都过一遍 redactConnectionText（命令行脚本入口调用一次）；返回还原函数 */

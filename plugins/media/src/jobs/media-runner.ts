@@ -149,7 +149,7 @@ function syncSubmitFailure(taskId: string, error: unknown): Error {
   })
   if (retryable && app) return app
   if (error instanceof NonRetryableError) return error
-  return app
+  return app && isPublicAppError(app)
     ? Object.assign(new NonRetryableError(app.message), { code: app.code })
     : new NonRetryableError(`Media generation failed (${errorName})`, { cause: error })
 }
@@ -350,14 +350,17 @@ export async function submitMediaOnce(
           ? error.httpStatus
           : undefined
       if (
-        isPublicAppError(error) &&
+        error instanceof AppError &&
         typeof httpStatus === 'number' &&
         httpStatus >= 400 &&
         httpStatus < 500 &&
         httpStatus !== 429
       ) {
         log.warn('ai.media.submit_rejected', { taskId: task.id, errorCode: error.code, httpStatus })
-        throw Object.assign(new NonRetryableError(error.message), { code: error.code })
+        // 止重试只看服务商的明确拒绝；错误码与说明是否带给任务，另按能否公开判断
+        throw isPublicAppError(error)
+          ? Object.assign(new NonRetryableError(error.message), { code: error.code })
+          : new NonRetryableError('Media submission was rejected', { cause: error })
       }
       throw error
     }

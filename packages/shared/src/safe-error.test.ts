@@ -122,6 +122,33 @@ it('直接写到控制台的异常同样脱敏，其余参数原样', () => {
   expect(target.error).toBe(write)
 })
 
+it('重复安装只包装一次；普通异常保留错误码等标量字段', () => {
+  const calls: unknown[][] = []
+  const write = (...args: unknown[]) => calls.push(args)
+  const target = { log: write, info: write, warn: write, error: write, debug: write }
+  const restore = redactConsoleErrors(target)
+  const wrapped = target.error
+  expect(redactConsoleErrors(target)).toBe(restore)
+  expect(target.error).toBe(wrapped)
+  target.error(
+    Object.assign(new Error('connect failed'), {
+      code: 'ECONNREFUSED',
+      errno: -61,
+      syscall: 'connect',
+      address: ADDRESS,
+    }),
+  )
+  restore()
+  expect(target.error).toBe(write)
+  expect(calls[0]?.[0]).toMatchObject({
+    message: 'connect failed',
+    code: 'ECONNREFUSED',
+    errno: -61,
+    syscall: 'connect',
+  })
+  expect(JSON.stringify(calls)).not.toContain(ADDRESS)
+})
+
 it('交给平台保存的数据库异常只留类型、错误码与调用栈，其余异常原样', () => {
   const safe = withoutDatabaseDetails(
     new AggregateError([drizzleError('23514')], 'cron failed'),

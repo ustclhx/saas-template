@@ -324,6 +324,31 @@ afterAll(async () => {
   await sql.end()
 })
 
+it('stops retrying a rejected submission whether or not its details are public', async () => {
+  for (const expose of [true, false]) {
+    const f = await fixture()
+    const fake = provider()
+    fake.submit.mockRejectedValue(
+      Object.assign(new AppError('FIXTURE_REJECTED', 'Fixture rejected', { status: 422, expose }), {
+        submissionOutcome: 'rejected',
+        httpStatus: 422,
+      }),
+    )
+    const h = harness(fake)
+    const task = await scoped(db, f.workspaceId).findById(aiTask, f.taskId)
+    const failure = await submitMediaOnce(task, h.deps).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(NonRetryableError)
+    expect(failure).toMatchObject(
+      expose
+        ? { code: 'FIXTURE_REJECTED', message: 'Fixture rejected' }
+        : { message: 'Media submission was rejected' },
+    )
+    expect(await runMediaTask(f.taskId, h.step, h.deps)).toMatchObject({ status: 'failed' })
+    expect(fake.submit).toHaveBeenCalledTimes(2)
+    await refunded(f)
+  }
+})
+
 it('lost submission response keeps the hold, waits the configured period without replay, then refunds', async () => {
   const f = await fixture()
   const fake = provider()

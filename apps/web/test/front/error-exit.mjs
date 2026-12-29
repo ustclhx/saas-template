@@ -1,7 +1,6 @@
-// 在构建产物上测未知错误的统一出口：数据库不可用时，函数、页面与接口只返回固定错误和通用提示，日志与 Sentry 各自留下可查的错误类型。
+// 在构建产物上逐条核对错误出口：只返回固定错误与通用提示，并在服务端留下这次请求的诊断记录。
 // 由 `pnpm --filter @saas/web test:front` 在 run.mjs 之后运行，也可在构建后单独运行（不需要 Docker）。
-// 所有依赖都在本机：数据库端口由本进程占住并立即断开连接，Sentry 指向本机接收端，会话是假值；
-// 在只含必要变量的子进程里运行。只输出每条出口的结论，不输出日志与事件的内容。
+// 依赖都在本机，数据是假值；在只含必要变量的子进程里运行，文件放新建的临时目录。只输出每条出口的结论。
 import { spawnSync } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -11,26 +10,33 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import {
+  errorEvents,
+  hasDiagnosis,
+  hasRequestLog,
+  logEntries,
+} from '../../scripts/error-records.mjs'
 
-const DIRECTORY = 'ERROR_EXIT_DIRECTORY'
-if (!process.env[DIRECTORY]) {
+// 只有父进程启动子进程时带上；直接运行一律先清理环境
+const ISOLATED = '--isolated'
+if (process.argv[2] === ISOLATED) await main()
+else {
   const directory = mkdtempSync(join(tmpdir(), 'error-exit-'))
   try {
-    const { status } = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+    const { status } = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ISOLATED], {
       stdio: 'inherit',
       env: {
         PATH: process.env.PATH,
         HOME: directory,
         TMPDIR: directory,
         WRANGLER_SEND_METRICS: 'false',
-        [DIRECTORY]: directory,
       },
     })
     process.exitCode = status ?? 1
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
-} else await main()
+}
 
 function listen(server) {
   return new Promise((done, reject) => {
@@ -108,7 +114,7 @@ async function main() {
     return check()
   }
 
-  /** 换一个新的运行实例：Sentry 会丢掉同一实例里连续的相同错误，上报 Sentry 的出口各用一个才能分别核对 */
+  /** 换一个新的运行实例：同一实例里连续的相同事件只发一次，各用一个才能分别核对 */
   const start = () =>
     startLocalSite({
       database: databaseUrl,
@@ -127,7 +133,7 @@ async function main() {
   try {
     const titles = notices(root)
     const account = `/_serverFn/${publicReadFunctionId('src/features/settings/account.functions.ts', 'getAccount')}`
-    const check = async (name, path, headers, status, notice, sources) => {
+    const check = async (name, path, headers, status, notice, source) => {
       const before = { log: log.length, events: events.length, connections }
       const problems = []
       const expect = (ok, message) => {
@@ -140,29 +146,38 @@ async function main() {
       })
       const text = await response.text()
       expect(response.status === status, `状态是 ${response.status}，应为 ${status}`)
-      if (notice instanceof RegExp) expect(notice.test(text), '没有返回固定错误')
-      else if (notice)
+      const requestId = response.headers.get('x-request-id')
+      expect(requestId, '响应没有请求编号')
+      if (typeof notice === 'string') expect(text === notice, '正文不是既有的固定正文')
+      else if (notice instanceof RegExp) expect(notice.test(text), '没有返回固定错误')
+      else
         expect(
           notice.some((title) => text.includes(title.replaceAll("'", '&#x27;'))),
           '没有显示通用提示',
         )
       const inResponse = count(text + JSON.stringify([...response.headers]))
       expect(inResponse === 0, `响应里有 ${inResponse} 类不该出现的内容`)
-      if (sources.length > 0) expect(connections > before.connections, '没有连接数据库')
+      if (source) expect(connections > before.connections, '没有连接数据库')
       const written = {
         日志: () => log.slice(before.log),
         Sentry: () => events.slice(before.events).join('\n'),
       }
-      for (const source of sources)
+      const recorded = () => ({
+        logs: logEntries(written.日志()),
+        events: errorEvents(events.slice(before.events)),
+      })
+      if (source)
         expect(
-          await until(() => written[source]().includes('database_error')),
-          `${source}里没有数据库错误`,
+          await until(() => hasDiagnosis(source, requestId, recorded())),
+          `${source} 里没有这次请求的目标错误`,
         )
-      const line = `"path":"${path.split('?')[0]}","status":${status}`
-      expect(await until(() => written.日志().includes(line)), '日志里没有这次请求')
-      for (const [source, read] of Object.entries(written)) {
+      expect(
+        await until(() => hasRequestLog(requestId, path.split('?')[0], status, recorded().logs)),
+        '日志里没有这次请求',
+      )
+      for (const [place, read] of Object.entries(written)) {
         const found = count(read())
-        expect(found === 0, `${source}里有 ${found} 类不该出现的内容`)
+        expect(found === 0, `${place}里有 ${found} 类不该出现的内容`)
       }
       if (problems.length > 0) failures.push(`${name}：${problems.join('；')}`)
       else passed.push(`${name} ${response.status}`)
@@ -174,22 +189,20 @@ async function main() {
       origin,
     })
     const html = () => ({ accept: 'text/html' })
-    /**
-     * 每条出口：地址、请求头、预期状态、正文断言，以及数据库错误应出现在哪里。
-     * 函数与页面的错误上报 Sentry，后台入口与会话接口自己记日志；页面请求本身另有一行带状态的请求日志。
-     */
+    // 认证库对这个接口的既有固定正文
+    const session = '{"message":"Failed to get session","code":"FAILED_TO_GET_SESSION"}'
+    // 每条出口：地址、请求头、预期状态、正文、目标诊断的来源（null 表示没有）
     const rounds = [
       [
-        ['函数', account, rpc, 200, /"INTERNAL_ERROR"/, ['Sentry']],
-        // 框架在进入函数前就抛错，由它自己写控制台
-        ['解析不了的函数请求', `${account}?payload=${input}`, rpc, 500, /"INTERNAL_ERROR"/, []],
+        ['函数', account, rpc, 200, /"INTERNAL_ERROR"/, 'Sentry'],
+        ['解析不了的函数请求', `${account}?payload=${input}`, rpc, 500, /"INTERNAL_ERROR"/, null],
       ],
       [
-        ['应用页面', '/app', html, 500, titles[500], ['Sentry']],
-        ['后台页面', '/admin', html, 503, titles[503], ['日志']],
-        ['会话接口', '/api/auth/get-session', () => ({}), 500, null, ['日志']],
+        ['应用页面', '/app', html, 500, titles[500], 'Sentry'],
+        ['后台页面', '/admin', html, 503, titles[503], 'admin.gate_unavailable'],
+        ['会话接口', '/api/auth/get-session', () => ({}), 500, session, 'auth.library_log'],
       ],
-      [['账号页面', '/account', html, 500, titles[500], ['Sentry']]],
+      [['账号页面', '/account', html, 500, titles[500], 'Sentry']],
     ]
     for (const round of rounds) {
       await site?.stop()

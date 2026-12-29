@@ -15,6 +15,7 @@ export default defineConfig({
             'test/node/task-health.test.ts',
             'test/node/ownership.test.ts',
             'test/node/job-lock.test.ts',
+            'test/node/workflow-step.test.ts',
           ],
         },
       },
