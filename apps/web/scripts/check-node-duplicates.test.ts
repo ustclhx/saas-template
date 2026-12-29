@@ -49,12 +49,15 @@ describe('findDuplicateSources', () => {
     chunk('_ssr/lazy.mjs', CODE)
     chunk('_ssr/empty.mjs', CODE, { sources: [] })
     chunk('_ssr/unmapped.mjs', CODE, { sources: ['../../src/other.ts'], mappings: '' })
+    // 只有生成列号、没有源文件的片段
+    chunk('_ssr/unplaced.mjs', CODE, { sources: ['../../src/other.ts'], mappings: 'A' })
     expect(find()).toEqual({
       checked: 1,
       unverifiable: [
         { output: '_ssr/empty.mjs', reason: expect.any(String) },
         { output: '_ssr/lazy.mjs', reason: expect.any(String) },
         { output: '_ssr/unmapped.mjs', reason: expect.any(String) },
+        { output: '_ssr/unplaced.mjs', reason: expect.any(String) },
       ],
       duplicates: [],
     })
@@ -84,7 +87,26 @@ describe('findDuplicateSources', () => {
     const icons =
       'import { require_icons } from "./b.mjs";\nvar import_icons = require_icons();\nexport { import_icons };\n'
     chunk('icons.mjs', icons, { sources: ['../src/icons.ts'], mappings: '' })
-    chunk('icons-esm.mjs', 'var import_icons = /* @__PURE__ */ __toESM(require_icons(), 1);\n')
-    expect(find().unverifiable.map(({ output }) => output)).toEqual(['declared.mjs', 'mixed.mjs'])
+    chunk('icons-esm.mjs', 'var import_icons = /* @__PURE__ */ __toESM(require_icons(), 1);\n', {
+      sources: ['../src/icons-esm.ts'],
+      mappings: '',
+    })
+    // 没有列出源文件时，看不出取值语句是谁写的
+    chunk('icons-unknown.mjs', icons)
+    expect(find().unverifiable.map(({ output }) => output)).toEqual([
+      'declared.mjs',
+      'icons-unknown.mjs',
+      'mixed.mjs',
+    ])
+  })
+
+  it('仓库源码写得与转接语句一样、又丢了映射时，仍能比对出重复', () => {
+    const registry =
+      'import { require_registry } from "./b.mjs";\nvar import_registry = require_registry();\nexport { import_registry };\n'
+    chunk('application.mjs', registry, { sources: ['../src/registry.ts'] })
+    chunk('_ssr/lazy.mjs', registry, { sources: ['../../src/registry.ts'], mappings: '' })
+    expect(find().duplicates).toEqual([
+      { file: 'src/registry.ts', outputs: ['_ssr/lazy.mjs', 'application.mjs'] },
+    ])
   })
 })
