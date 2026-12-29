@@ -7,7 +7,7 @@ import { captureNodeError, type NodeWebObserver } from './observer-context.ts'
 
 // Nitro 与 Start 分别构建，资源由 HTTP 入口创建并经原始 Request 显式交给 SSR。
 const key = Symbol.for('saas.web.runtime')
-type ErrorSummary = { code: string; message: string; status: number }
+type ErrorSummary = { code: string; message: string; status: number; expose: boolean }
 const errorKey = Symbol.for('saas.node.errorSummary')
 type RuntimeRequest = Request & {
   [key]?: WebRuntime
@@ -19,7 +19,7 @@ export function attachWebRuntime(request: Request, runtime: WebRuntime) {
   // 在资源所属 bundle 内验证错误类型；SSR 不按可伪造的 code/status 字段识别外部异常。
   ;(request as RuntimeRequest)[errorKey] = (error) =>
     error instanceof AppError
-      ? { code: error.code, message: error.message, status: error.status }
+      ? { code: error.code, message: error.message, status: error.status, expose: error.expose }
       : undefined
 }
 
@@ -35,7 +35,10 @@ export function requestWebRuntime(request: Request): WebRuntime {
       return await handle()
     } catch (error) {
       const summary = describe?.(error)
-      if (summary) throw new AppError(summary.code, summary.message, { status: summary.status })
+      if (summary) {
+        const { code, message, status, expose } = summary
+        throw new AppError(code, message, { status, expose })
+      }
       throw error
     }
   }

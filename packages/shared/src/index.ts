@@ -13,6 +13,7 @@ export {
   type InsufficientCreditsDetails,
   insufficientCreditsError,
   isAppError,
+  isPublicAppError,
   parseInsufficientCredits,
   toErrorResponse,
 } from './errors.ts'
@@ -42,6 +43,7 @@ export {
   type SafeErrorSummary,
   safeErrorMessage,
   safeErrorSummary,
+  withoutDatabaseDetails,
 } from './safe-error.ts'
 export { addDays, addSeconds, parseUtcIso, startOfUtcDay, toUtcIso, utcNow } from './time.ts'
 export { MEDIA_DONE_EVENT } from './workflow-events.ts'

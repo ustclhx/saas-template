@@ -8,7 +8,7 @@ import {
 } from '@saas/billing'
 import { refundRequest, webhookEvent } from '@saas/db'
 import { requireCapability } from '@saas/platform'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { withRequestId } from '@saas/shared/log'
 import { isNotFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
@@ -65,7 +65,7 @@ async function safe(action: () => Promise<string>) {
     if (error instanceof AppError && error.status === 503) setResponseStatus(503)
     return {
       ok: false as const,
-      error: error instanceof AppError ? error.code : 'BILLING_UNAVAILABLE',
+      error: isPublicAppError(error) ? error.code : 'BILLING_UNAVAILABLE',
     }
   }
 }

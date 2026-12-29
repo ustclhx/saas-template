@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { log, sentryBeforeSend } from './log.ts'
-import { redact } from './redact.ts'
-import { isDatabaseError, safeErrorSummary } from './safe-error.ts'
+import { redact, redactConsoleErrors } from './redact.ts'
+import { isDatabaseError, safeErrorSummary, withoutDatabaseDetails } from './safe-error.ts'
 
 // 合成数据：形状同 Drizzle 的 DrizzleQueryError（message 拼入 SQL 参数，驱动异常在 cause）
 const ADDRESS = 'leak-probe@example.test'
@@ -103,4 +103,33 @@ it('查满上限仍有没看过的关联异常时按需脱敏处理，小的普�
   const small = new AggregateError(siblings.slice(0, 5), 'few plain')
   expect(isDatabaseError(small)).toBe(false)
   expect(redact({ error: small })).toMatchObject({ error: { message: 'few plain' } })
+})
+
+it('直接写到控制台的异常同样脱敏，其余参数原样', () => {
+  const calls: unknown[][] = []
+  const write = (...args: unknown[]) => calls.push(args)
+  const target = { log: write, info: write, warn: write, error: write, debug: write }
+  const restore = redactConsoleErrors(target)
+  target.error('Server Fn Error!', new Error('wrapped', { cause: drizzleError('23514') }), { a: 1 })
+  target.warn(new AggregateError([drizzleError()], 'several failed'))
+  restore()
+  expect(calls[0]).toEqual([
+    'Server Fn Error!',
+    expect.objectContaining({ message: 'database_error 23514' }),
+    { a: 1 },
+  ])
+  expect(JSON.stringify(calls)).not.toMatch(new RegExp(`${ADDRESS}|${OTP}|params`))
+  expect(target.error).toBe(write)
+})
+
+it('交给平台保存的数据库异常只留类型、错误码与调用栈，其余异常原样', () => {
+  const safe = withoutDatabaseDetails(
+    new AggregateError([drizzleError('23514')], 'cron failed'),
+  ) as Error
+  expect(safe).toMatchObject({ name: 'AggregateError', message: 'database_error 23514' })
+  expect(safe.cause).toBeUndefined()
+  expect(safe.stack).toMatch(/\n\s+at /)
+  expect(`${safe.stack}${JSON.stringify(safe)}`).not.toMatch(new RegExp(`${ADDRESS}|${OTP}|params`))
+  const plain = new Error('plain')
+  expect(withoutDatabaseDetails(plain)).toBe(plain)
 })

@@ -65,7 +65,7 @@
   Turbo 缓存命中时恢复的 `dist` 不含 `.dev.vars`（刻意不缓存），启动脚本会按 `.dev.vars.example` 在临时目录里补一份。
   `vite preview` 读取 Cloudflare 插件写出的 `.wrangler/deploy/config.json`，因此它在 web 的 build `outputs` 中，缓存命中时一并恢复。
 - `build` 再跑 `pnpm --filter @saas/web test:front`（只在 `full` 跑）：在同一份构建产物上启动计数、主与前置三个 Worker，
-  测静态页、跳转、安全头、登录与接口经前置的行为，以及限流逐个、并发都只放行到限额。它用 Docker 起一个临时 `postgres:17` 容器，数据库、密钥与模型都是临时的，不连外部服务，
+  测静态页、跳转、安全头、登录与接口经前置的行为，以及限流逐个、并发都只放行到限额；再测依赖不可用时函数、页面与接口只返回固定错误和通用提示（`apps/web/test/front/error-exit.mjs`）。它用 Docker 起一个临时 `postgres:17` 容器，数据库、密钥与模型都是临时的，不连外部服务，
   结束时等三个 Worker 的进程全部退出、端口释放，否则失败。
   放进容器里跑时给容器加 `--init`：Node 作 1 号进程不回收已结束的孙进程，等待退出会超时。
 <!-- cloudflare-only:end -->

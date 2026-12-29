@@ -1,5 +1,5 @@
 import { requireFreshSession, SESSION_REQUIRED, TWO_FACTOR_SIGN_IN_PATHS } from '@saas/auth'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { isNotFound } from '@tanstack/react-router'
 import { z } from 'zod'
 import type { WebRuntime } from '../../server/runtime.ts'
@@ -68,7 +68,7 @@ export async function handleAuthRequest(request: Request, runtime: WebRuntime) {
       return Response.json({ code: 'NOT_FOUND', message: 'Not Found' }, { status: 404 })
     if (error instanceof SyntaxError)
       return Response.json({ code: 'INVALID_INPUT', message: 'Invalid JSON body' }, { status: 400 })
-    if (!(error instanceof AppError)) throw error
+    if (!isPublicAppError(error)) throw error
     return Response.json({ code: error.code, message: error.message }, { status: error.status })
   }
 }

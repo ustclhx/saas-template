@@ -1,5 +1,5 @@
 import { DBOS, Error as DBOSErrors } from '@dbos-inc/dbos-sdk'
-import { AppError } from '@saas/shared'
+import { AppError, withoutDatabaseDetails } from '@saas/shared'
 import { withLogContext } from '@saas/shared/log'
 import {
   type JsonValue,
@@ -18,6 +18,8 @@ interface StepFailure {
   message: string
   code: string | null
   status: number | null
+  /** 只在不公开的 AppError 上出现，跨步骤还原后仍不公开 */
+  expose?: false
 }
 
 type StepOutcome = { ok: true; value: JsonValue } | { ok: false; error: StepFailure }
@@ -40,7 +42,9 @@ function retryDelay(options: WorkflowStepOptions, retry: number): number {
 }
 
 function serializeFailure(value: unknown): StepFailure {
-  const error = value instanceof Error ? value : new Error(String(value))
+  // 失败原因写进检查点，数据库异常只留错误类型
+  const safe = withoutDatabaseDetails(value)
+  const error = safe instanceof Error ? safe : new Error(String(safe))
   return {
     kind:
       error instanceof NonRetryableError
@@ -52,6 +56,7 @@ function serializeFailure(value: unknown): StepFailure {
     message: error.message,
     code: 'code' in error && typeof error.code === 'string' ? error.code : null,
     status: error instanceof AppError ? error.status : null,
+    ...(error instanceof AppError && !error.expose && { expose: false as const }),
   }
 }
 
@@ -59,6 +64,7 @@ function restoreFailure(failure: StepFailure): Error {
   if (failure.kind === 'app')
     return new AppError(failure.code as string, failure.message, {
       status: failure.status as number,
+      ...(failure.expose === false && { expose: false }),
     })
   const error: Error =
     failure.kind === 'non-retryable'

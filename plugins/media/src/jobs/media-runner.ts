@@ -26,7 +26,7 @@ import {
 import { type AiFaultInjectionEnv, isAiFaultInjectionEnabled } from '@saas/config'
 import { type AiTask, aiTask, type Database, dbSettingStore, getSetting, scoped } from '@saas/db'
 import { NonRetryableError, type WorkflowStep } from '@saas/platform'
-import { AppError, MEDIA_DONE_EVENT } from '@saas/shared'
+import { AppError, isPublicAppError, MEDIA_DONE_EVENT } from '@saas/shared'
 import { type JobObserver, log, logJobObserver, setLogContext } from '@saas/shared/log'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 
@@ -95,15 +95,14 @@ const carriedCode = (error: unknown) =>
     ? error.code
     : null
 const errorOf = (error: unknown): MediaError => ({
-  code:
-    error instanceof AppError
-      ? error.code
-      : (carriedCode(error) ??
-        (error instanceof Error && error.message === 'MEDIA_SUBMISSION_UNCERTAIN'
-          ? 'MEDIA_SUBMISSION_UNCERTAIN'
-          : 'MEDIA_GENERATION_FAILED')),
+  code: isPublicAppError(error)
+    ? error.code
+    : (carriedCode(error) ??
+      (error instanceof Error && error.message === 'MEDIA_SUBMISSION_UNCERTAIN'
+        ? 'MEDIA_SUBMISSION_UNCERTAIN'
+        : 'MEDIA_GENERATION_FAILED')),
   message:
-    error instanceof AppError || (carriedCode(error) && error instanceof Error)
+    isPublicAppError(error) || (carriedCode(error) && error instanceof Error)
       ? error.message
       : error instanceof Error && error.message === 'MEDIA_SUBMISSION_UNCERTAIN'
         ? 'Submission outcome is uncertain; credits were returned'
@@ -331,7 +330,7 @@ export async function submitMediaOnce(
       )
       const kind = failureKindOf(error)
       if (options.canFailover?.(kind)) {
-        const code = error instanceof AppError ? error.code : 'MEDIA_SUBMIT_REJECTED'
+        const code = isPublicAppError(error) ? error.code : 'MEDIA_SUBMIT_REJECTED'
         log.warn('ai.media.submit_rejected', { taskId: task.id, errorCode: code, kind })
         return {
           jobId: '',
@@ -340,7 +339,7 @@ export async function submitMediaOnce(
           failover: {
             kind,
             code,
-            message: error instanceof AppError ? error.message : 'Media submission was rejected',
+            message: isPublicAppError(error) ? error.message : 'Media submission was rejected',
           },
         }
       }
@@ -351,7 +350,7 @@ export async function submitMediaOnce(
           ? error.httpStatus
           : undefined
       if (
-        error instanceof AppError &&
+        isPublicAppError(error) &&
         typeof httpStatus === 'number' &&
         httpStatus >= 400 &&
         httpStatus < 500 &&

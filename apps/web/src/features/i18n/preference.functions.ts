@@ -1,5 +1,5 @@
 import { ACCOUNT_SWITCHED, type SESSION_REQUIRED, type USER_BANNED } from '@saas/auth'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest, setResponseStatus } from '@tanstack/react-start/server'
 import { isLocale } from '../../paraglide/runtime.js'
@@ -31,8 +31,7 @@ export const saveLanguagePreference = createServerFn({ method: 'POST' })
     try {
       userId = (await readRequestSession({ auth, db, headers: getRequest().headers })).user.id
     } catch (error) {
-      if (!(error instanceof AppError && (error.status === 401 || error.status === 403)))
-        throw error
+      if (!(isPublicAppError(error) && (error.status === 401 || error.status === 403))) throw error
       if (data.accountUserId === undefined) return { ok: true as const }
       setResponseStatus(error.status)
       return {

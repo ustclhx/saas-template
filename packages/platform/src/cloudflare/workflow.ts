@@ -1,6 +1,6 @@
 import type { WorkflowStep as CloudflareStep, WorkflowStepConfig } from 'cloudflare:workers'
 import { NonRetryableError as CloudflareNonRetryableError } from 'cloudflare:workflows'
-import { AppError } from '@saas/shared'
+import { AppError, withoutDatabaseDetails } from '@saas/shared'
 import {
   type JsonValue,
   NonRetryableError,
@@ -108,7 +108,8 @@ export function createCloudflareWorkflowStep(step: CloudflareStep): WorkflowStep
       try {
         return await callback()
       } catch (error) {
-        if (!(error instanceof NonRetryableError)) throw error
+        // 步骤的失败原因由引擎保存
+        if (!(error instanceof NonRetryableError)) throw withoutDatabaseDetails(error)
         thrown = error
         throw new CloudflareNonRetryableError(error.message)
       }

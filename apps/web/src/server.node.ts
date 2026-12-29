@@ -1,6 +1,6 @@
 import { plausibleSite, pvuvSite } from '@saas/config'
 import { AppError, toErrorResponse } from '@saas/shared'
-import { log, withLogContext } from '@saas/shared/log'
+import { log, redactConsoleErrors, withLogContext } from '@saas/shared/log'
 import { createStartHandler } from '@tanstack/react-start/server'
 import { gateAdminRequest } from './features/admin/gate.ts'
 import {
@@ -24,6 +24,9 @@ import { SENTRY_TEST_PATH, sentryTest } from './server/sentry-test.ts'
 import { guardServerFnPath } from './server/server-fn-guard.ts'
 import { isStaticFile, missingStaticFile } from './server/static-files.ts'
 import { templateConfig } from './server/template-config.ts'
+
+// 框架与第三方库直接写到控制台的异常也按结构化日志的规则脱敏
+redactConsoleErrors()
 
 // Router 已把 loader 错误转换为匹配状态，需在 SSR 响应前沿用 CF 的采集点。
 const startHandler = guardServerFnPath(

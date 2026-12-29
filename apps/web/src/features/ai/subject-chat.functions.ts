@@ -1,5 +1,5 @@
 import type { Database } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
@@ -38,7 +38,7 @@ async function mutation<T>(
     return { ok: true, result: await action() }
   } catch (error) {
     if (!(error instanceof AppError)) log.error('ai.subject_chat.failed', { error })
-    return { ok: false, error: error instanceof AppError ? error.code : 'CONVERSATION_FAILED' }
+    return { ok: false, error: isPublicAppError(error) ? error.code : 'CONVERSATION_FAILED' }
   }
 }
 

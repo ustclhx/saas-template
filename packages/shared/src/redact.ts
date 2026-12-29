@@ -4,7 +4,7 @@
  *
  * 字段名比较时忽略大小写与 `-` / `_`，因此 `Authorization`、`set-cookie`、`api_key` 都能匹配。
  */
-import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
+import { isDatabaseError, safeErrorMessage, stackFrames } from './safe-error.ts'
 
 export const REDACTED = '[REDACTED]'
 
@@ -96,14 +96,6 @@ function walk(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   }
 }
 
-/** 调用栈只留 `at ...` 帧：首行重复了 message。 */
-export function stackFrames(stack: string | undefined): string | undefined {
-  return stack
-    ?.split('\n')
-    .filter((line) => /^\s+at /.test(line))
-    .join('\n')
-}
-
 // 按结构判断而不用 instanceof：本包不依赖 DOM / Workers 的全局类型，所有运行时都能用
 function isRequestLike(value: object): value is { method: string; url: string; headers: object } {
   const candidate = value as Record<string, unknown>
@@ -161,6 +153,26 @@ export function redactConnectionText(text: string): string {
 type ConsoleMethod = 'log' | 'info' | 'warn' | 'error' | 'debug'
 // 不依赖运行环境的 console 类型（部分包的编译配置不含 DOM / Node 类型）
 type ConsoleLike = Record<ConsoleMethod, (...args: unknown[]) => void>
+
+/**
+ * 直接写到控制台的异常（框架与第三方库的 console.error(error)）与结构化日志同样脱敏：Error 参数先过 `redact`，
+ * 其余参数原样。服务端入口加载时调用一次；返回还原函数。
+ */
+export function redactConsoleErrors(
+  target: ConsoleLike = (globalThis as unknown as { console: ConsoleLike }).console,
+): () => void {
+  const methods: ConsoleMethod[] = ['log', 'info', 'warn', 'error', 'debug']
+  const originals = methods.map((method) => [method, target[method]] as const)
+  for (const [method, original] of originals)
+    target[method] = (...args: unknown[]) =>
+      original.apply(
+        target,
+        args.map((arg) => (arg instanceof Error ? redact(arg) : arg)),
+      )
+  return () => {
+    for (const [method, original] of originals) target[method] = original
+  }
+}
 
 /** 把控制台输出都过一遍 redactConnectionText（命令行脚本入口调用一次）；返回还原函数 */
 export function redactConsoleOutput(

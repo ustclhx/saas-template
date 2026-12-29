@@ -1,5 +1,5 @@
 import { getCreditBatches } from '@saas/credits'
-import { AppError } from '@saas/shared'
+import { isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
@@ -57,7 +57,7 @@ export const restoreAdminWorkspace = createServerFn({ method: 'POST' })
       })
       return { ok: true as const }
     } catch (error) {
-      if (!(error instanceof AppError)) throw error
+      if (!isPublicAppError(error)) throw error
       return { ok: false as const, code: error.code, message: error.message }
     }
   })

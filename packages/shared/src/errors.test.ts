@@ -4,6 +4,7 @@ import {
   INTERNAL_ERROR_CODE,
   insufficientCreditsError,
   isAppError,
+  isPublicAppError,
   parseInsufficientCredits,
   toErrorResponse,
 } from './errors.ts'
@@ -16,6 +17,12 @@ describe('AppError', () => {
       status: 402,
       body: { error: { code: 'INSUFFICIENT_CREDITS', message: 'Not enough credits' } },
     })
+  })
+
+  it('只有未标记 expose: false 的业务错误算公开', () => {
+    expect(isPublicAppError(new AppError('GONE', 'Gone'))).toBe(true)
+    expect(isPublicAppError(new AppError('INNER', 'inner detail', { expose: false }))).toBe(false)
+    expect(isPublicAppError(new Error('plain'))).toBe(false)
   })
 
   it('defaults to status 400', () => {
