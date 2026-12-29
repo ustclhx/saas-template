@@ -157,6 +157,9 @@ backups/backup-data/、releases/release-state/、state/.state/ 等运行目录�
 完整副本矩阵单独运行，避免日常边界测试重复安装完整依赖。
 
 <!-- template-only:end -->
+生成后先在项目目录运行 `pnpm dev:demo`，不建数据库、不填密钥就能看到全部公开页；`pnpm preview:demo` 看构建后的样子，见 [本地演示](02-project-structure.md#6-不接数据库的本地演示)。
+用了 `--skip-check` 时先运行 `pnpm install --frozen-lockfile`。登录、后台与付款等功能要按下面的步骤接好数据库。
+
 新库初始化时，先以 migrator 应用已有迁移，再将新库 app 连接通过进程环境传给
 `pnpm billing:seed`（变量名为 `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`）。
 这条命令只写套餐示例，不调用支付服务；billing.enabled=false 的项目跳过 seed，

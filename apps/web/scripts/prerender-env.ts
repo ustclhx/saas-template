@@ -108,6 +108,18 @@ export function mergeDevVars(base: string, overrides: string): string {
   return serialize({ ...parseDevVars(base), ...parseDevVars(overrides) })
 }
 
+/** 本地演示不读任何本地变量：插件带进产物的 .dev.vars 去掉，密钥不留在演示目录里 */
+export function withoutDevVars(): Plugin {
+  return {
+    name: 'saas:without-dev-vars',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      delete bundle['.dev.vars']
+    },
+  }
+}
+
 /**
  * 预渲染 preview 的 dist/server/.dev.vars：插件生成的变量为唯一本地来源，只补缺失或为空的键（fallbackDevVars）。
  */

@@ -31,6 +31,8 @@ import { createPluginAiWorkflow } from '../features/plugins/extensions.ts'
 import nodePlugins from '../plugins.node-server.gen.ts'
 import { createWebAuth } from '../server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../server/auth-email.ts'
+import { createDemoRuntime } from '../server/demo-runtime.ts'
+import { LOCAL_DEMO } from '../server/local-demo.ts'
 import type { WebRuntime } from '../server/runtime.ts'
 import { templateConfig } from '../server/template-config.ts'
 import type { NodeWebObserver } from './observer-context.ts'
@@ -41,6 +43,7 @@ function unavailable(): never {
 
 /** 只供构建进程导入的 preview 使用：公开页 getter 失败走已有降级，不建立连接或读取密钥。 */
 export function prerenderRuntime(requestMeta: RequestMetadata): WebRuntime {
+  if (LOCAL_DEMO) return createDemoRuntime(requestMeta)
   return {
     config: {
       APP_URL: templateConfig.app.url,
@@ -76,6 +79,19 @@ export function prerenderRuntime(requestMeta: RequestMetadata): WebRuntime {
     },
     createAuth: unavailable,
     handleAuthRequest: unavailable,
+  }
+}
+
+/** 本地演示的进程资源：不读环境变量，不连数据库、缓存与 jobs */
+export function createDemoWebProcess() {
+  const background = createNodeBackgroundTasks()
+  return {
+    env: { SHUTDOWN_TIMEOUT_MS: 5_000 },
+    background,
+    metadata: createNodeRequestMetadata([]),
+    requestRuntime: (requestMeta: RequestMetadata) =>
+      createDemoRuntime(requestMeta, { background }),
+    close: async () => {},
   }
 }
 

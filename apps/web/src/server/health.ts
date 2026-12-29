@@ -145,6 +145,14 @@ export async function healthResponse({
   }
 }
 
+/** 本地演示没有数据库，不算健康：发布检查与监控不会把它当成能用的站点 */
+export function demoHealthResponse(version: string): Response {
+  return Response.json(
+    { status: 'error', mode: 'demo', version, db: { status: 'disabled' } },
+    { status: 503, headers: { 'cache-control': 'no-store' } },
+  )
+}
+
 async function probe(db: Database) {
   const started = performance.now()
   await pingDatabase(db)

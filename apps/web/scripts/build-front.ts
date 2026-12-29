@@ -13,6 +13,7 @@ import templateConfig from '../../../template.config.ts'
 import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
 import { resolveAppVersion } from './app-version.ts'
+import { webOutput } from './local-demo-build.mjs'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 
@@ -78,7 +79,8 @@ export function bundleFront(
 }
 
 if (isMain(import.meta.url)) {
-  const mainConfig = path('../dist/server/wrangler.json')
+  const output = webOutput('cloudflare')
+  const mainConfig = path(`../${output}/server/wrangler.json`)
   if (!existsSync(mainConfig)) throw new Error(`没有找到 ${mainConfig}，先运行 vite build`)
   const main = JSON.parse(readFileSync(mainConfig, 'utf8')) as Pick<
     Unstable_Config,
@@ -89,7 +91,7 @@ if (isMain(import.meta.url)) {
     env: process.env.CLOUDFLARE_ENV,
   })
   const config = frontDeployConfig(front, main.name)
-  const out = path('../dist/front')
+  const out = path(`../${output}/front`)
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   await bundleFront({

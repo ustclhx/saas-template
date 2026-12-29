@@ -6,15 +6,19 @@ import { syncLocalPaymentEnv } from '../../scripts/local-payment-env.mjs'
 import templateConfig from '../../template.config.ts'
 import { resolveAppVersion } from './scripts/app-version.ts'
 import { marketingPerformanceOptions } from './scripts/client-template-config.ts'
+import { demoWorkerConfig, localDemoUrl, webOutput } from './scripts/local-demo-build.mjs'
 import { ogImages } from './scripts/og-images.ts'
 import { assertNoOldProjectGate } from './scripts/old-project-gate.ts'
-import { prerenderEnvFallback } from './scripts/prerender-env.ts'
+import { prerenderEnvFallback, withoutDevVars } from './scripts/prerender-env.ts'
 import { pricingSnapshotPlugin } from './scripts/pricing-snapshot.ts'
 import { sitePlugins } from './scripts/vite-shared.ts'
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+// 本地演示（pnpm dev:demo、pnpm preview:demo）：不接数据库，不读 .dev.vars，产物写到单独的目录
+const demoUrl = localDemoUrl()
+const output = webOutput('cloudflare')
 const performanceOptionsFile = fileURLToPath(
-  new URL('./dist/.build/marketing-performance.json', import.meta.url),
+  new URL(`./${output}/.build/marketing-performance.json`, import.meta.url),
 )
 const appVersion = resolveAppVersion()
 
@@ -41,9 +45,10 @@ for (const binding of ['HYPERDRIVE', 'HYPERDRIVE_CACHED']) {
 export default defineConfig(({ command, isPreview }) => {
   if (command === 'build') assertNoOldProjectGate()
   // 本地 dev 时把根目录 .env.local 的五项测试支付配置同步到 .dev.vars 管理区块（#26）
-  if (command === 'serve') syncLocalPaymentEnv(new URL('./', import.meta.url))
+  if (command === 'serve' && !demoUrl) syncLocalPaymentEnv(new URL('./', import.meta.url))
   return {
     build: {
+      outDir: output,
       sourcemap: 'hidden',
       // 关闭模块预加载：首屏 HTML 会带上全部路由 chunk 的 modulepreload，与阻塞首绘的样式表争抢带宽，
       // 首绘与 LCP 被推迟；水合所需的模块仍由入口的 import 链加载。
@@ -53,6 +58,7 @@ export default defineConfig(({ command, isPreview }) => {
     preview: { port, strictPort: true },
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
+      __LOCAL_DEMO__: JSON.stringify(demoUrl ?? false),
     },
     plugins: [
       ogImages(),
@@ -63,7 +69,7 @@ export default defineConfig(({ command, isPreview }) => {
         // Workers AI 无本地模拟；开发与预览禁用远程绑定，避免启动时要求登录或真实推理。
         remoteBindings: false,
         // 调试端口只给本地 dev：构建预渲染与 vite preview 用不上，固定端口被别的进程占用时页面会返回 500、构建失败
-        inspectorPort: command === 'serve' && !isPreview ? inspectorPort : false,
+        inspectorPort: command === 'serve' && !isPreview && !demoUrl ? inspectorPort : false,
         // 限流计数在独立 Worker 里：开发、预览与预渲染时一起起，构建时写出 dist/limiter
         auxiliaryWorkers: [
           { configPath: './wrangler.limiter.jsonc', viteEnvironment: { name: 'limiter' } },
@@ -72,6 +78,7 @@ export default defineConfig(({ command, isPreview }) => {
           // 开发服务器只跑主 Worker：源码模块与 public/ 里的文件由 Vite 直接提供，其余才到 Worker
           if (command === 'serve' && !isPreview && config.assets)
             delete config.assets.run_worker_first
+          if (demoUrl) return demoWorkerConfig(config, demoUrl)
           // 本地开发时 Better Auth 的 baseURL 跟随 worktree 端口。
           if (command === 'serve' || process.env.APP_URL) {
             config.vars.APP_URL = process.env.APP_URL ?? `http://localhost:${port}`
@@ -92,9 +99,11 @@ export default defineConfig(({ command, isPreview }) => {
         },
       }),
       // 预渲染用的 preview 以 Cloudflare 插件选中的变量为准，缺失或为空的键用 .dev.vars.example 的假值补齐（CI 无本地变量时全部补齐），不改工作区文件
-      prerenderEnvFallback(),
+      demoUrl ? withoutDevVars() : prerenderEnvFallback(),
       pricingSnapshotPlugin(
-        process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED,
+        demoUrl
+          ? null
+          : process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED,
       ),
       marketingPerformanceOptions(performanceOptionsFile, {
         ...templateConfig.marketing.performance,

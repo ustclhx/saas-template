@@ -194,6 +194,10 @@ export function checkEnvs(app, config) {
           problems.push(
             `jobs: ${environment} must declare "${key}": false (jobs has no public address)`,
           )
+    if (env.vars && 'LOCAL_DEMO' in env.vars)
+      problems.push(
+        `${app}: ${environment} must not set LOCAL_DEMO (only pnpm dev:demo and preview:demo set it)`,
+      )
     if ('ratelimits' in env)
       problems.push(
         `${app}: ${environment} must not declare ratelimits (it stops limiting once the Worker is placed); use rateLimiter from @saas/platform, which counts in apps/web/wrangler.limiter.jsonc`,

@@ -83,7 +83,17 @@ DB_PACKAGE=$(node -p "JSON.parse(require('fs').readFileSync('packages/db/package
 报告该命令与退出码，不把「已生成」当作「自检通过」。需完整矩阵时才运行 `pnpm test:create-project:verify`，
 其真实副本、CI 环境与清理模式见 `scripts/create-project.verify.test.mjs`。
 
-## 3. 本地 PG、迁移与配置
+## 3. 先看公开页，再接本地 PG
+
+自检通过后先在副本根目录运行（用了 `--skip-check` 时先 `pnpm install --frozen-lockfile`）：
+
+```sh
+pnpm dev:demo
+```
+
+它不需要数据库、`.dev.vars` 和 jobs，终端打印本地地址。打开首页、定价、文档等公开页，把地址交给用户看；
+登录和提交表单会写明没有接数据库，这是正常的。`pnpm preview:demo` 看构建后的样子。看完按 Ctrl-C 结束，再往下配置。
+关闭营销的项目首页会转到登录页，演示里没有别的可看，可以直接配置数据库。
 
 生成自检结束后才配置开发真值。按 `docs/07-infrastructure.md` §3/§4 与副本实际配置操作：
 

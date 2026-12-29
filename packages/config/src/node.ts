@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import type { EmailTransportConfig } from './email-env.ts'
 import { EnvValidationError, loadEnv } from './env.ts'
+import { localDemoEnvError } from './local-demo.ts'
 import { type NodeEnv, nodeEnvSchema, nodeEnvSchemaFor, nodeSecretNames } from './node-schema.ts'
 import type { TemplateConfig } from './template.ts'
 
@@ -89,6 +90,8 @@ export function loadNodeEnv(options: NodeEnvOptions = {}): NodeEnv {
   for (const [key, value] of Object.entries(options.env ?? process.env)) {
     if (value !== undefined) source[key] = value
   }
+  const demo = localDemoEnvError(source, false)
+  if (demo) throw demo
   const invalid: string[] = []
   for (const key of nodeSecretNames) {
     const fileKey = `${key}_FILE`

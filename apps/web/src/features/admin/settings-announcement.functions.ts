@@ -1,6 +1,8 @@
+import { LOCAL_DEMO_HINT } from '@saas/config'
 import { dbSettingStore, getSetting } from '@saas/db'
 import { log } from '@saas/shared/log'
 import { createServerFn } from '@tanstack/react-start'
+import { LOCAL_DEMO } from '../../server/local-demo.ts'
 import { OPTIONAL_READ_DEADLINE_MS, readWithin } from '../../server/optional-read.ts'
 import { publicRead } from '../../server/public-read.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
@@ -16,6 +18,8 @@ import { getWebRuntime } from '../../server/runtime.ts'
 export const getAnnouncement = createServerFn({ method: 'GET' })
   .middleware([publicRead])
   .handler(async (): Promise<string | null> => {
+    // 演示没有数据库：确认没有公告，横幅不再补读
+    if (LOCAL_DEMO) return ''
     let runtime: ReturnType<typeof getWebRuntime>
     try {
       runtime = getWebRuntime()
@@ -39,7 +43,10 @@ export const getAnnouncement = createServerFn({ method: 'GET' })
       log.warn('site.announcement_read_slow', { deadlineMs: OPTIONAL_READ_DEADLINE_MS })
       return null
     } catch (error) {
-      log.warn('site.announcement_read_failed', { error })
+      log.warn('site.announcement_read_failed', {
+        error,
+        ...(import.meta.env.DEV && { hint: LOCAL_DEMO_HINT }),
+      })
       return null
     }
   })

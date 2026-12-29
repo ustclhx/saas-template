@@ -5,6 +5,7 @@ import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { escapeXml } from '@web/features/seo/crawlers.ts'
 import { absoluteUrl, localizedPath } from '@web/features/seo/metadata.ts'
+import { LOCAL_DEMO } from '@web/server/local-demo.ts'
 import { getWebRuntime, pluginUnavailable } from '@web/server/runtime.ts'
 import { templateConfig } from '@web/server/template-config.ts'
 import { enabledStudioKinds } from '../../kinds.ts'
@@ -82,6 +83,11 @@ export async function gallerySitemapResponse(
   const finish = (response: Response, failed = false) =>
     finishPublicResponse({ request, response, route: 'sitemap', failed, runtime })
   if (!site || kinds.length === 0) return finish(plain(404))
+  // 本地演示没有数据库，按还没有作品输出
+  if (LOCAL_DEMO)
+    return shard === 'root'
+      ? finish(xml(gallerySitemapXml({ origin: site.origin, page: 1, works: [] })))
+      : finish(plain(404))
   const scope = { site: site.readKeys, kinds }
   try {
     const shards = gallerySitemapShards(await countPublicSitemapWorks(runtime.publicDb, scope))

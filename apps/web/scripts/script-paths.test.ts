@@ -49,6 +49,7 @@ describe('脚本目录在含空格与中文的路径下', () => {
   it('inline-critical-css.mjs 读到 dist 下的构建配置', () => {
     const web = spacedWebRoot([
       'inline-critical-css.mjs',
+      'local-demo-build.mjs',
       'critical-css.project.mjs',
       'marketing-html.mjs',
     ])

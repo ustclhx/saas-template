@@ -1554,6 +1554,11 @@ function planNextSteps(options, target) {
   return [
     `以相同参数去掉 --plan 和 --json 执行，生成到 ${target}`,
     '生成后自动格式化，并在副本中运行 pnpm install --frozen-lockfile、pnpm typecheck、pnpm test（--skip-check 只跳过这三步）',
+    ...(options.marketing
+      ? [
+          '在副本根目录运行 pnpm dev:demo，不建数据库、不填密钥先看公开页（用了 --skip-check 时先 pnpm install --frozen-lockfile）',
+        ]
+      : []),
     '阅读副本的 PROJECT_SETUP.md，按清单准备资源、密钥与变量；本地开发复制 apps/web/.dev.vars.example 为 apps/web/.dev.vars 再填写',
     options.target === 'selfhost'
       ? `复制 deploy/selfhost/.env.example，配置镜像 namespace ${options.imageNamespace}、域名、TLS 与受限 secret 文件`
@@ -2004,6 +2009,12 @@ ${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}`
     }
     report = `# ${options.name} selfhost 初始化清单\n\n## 启用功能\n\n- billing=${options.billingEnabled} / credits=${options.creditsEnabled} / marketing=${options.marketing} / i18n=${options.i18n}（默认语言 ${options.locale}）\n- AI：${options.ai.join(',') || '关闭'}\n\n## 运维与资源\n\n${checklist.resources.map((item) => `- [ ] ${item}`).join('\n')}\n\n## 应用配置键（非敏感）\n\n${checklist.vars.map((key) => `- ${key}`).join('\n')}\n\n## 密钥（使用受限文件与对应 _FILE；值保持为空）\n\n${secretSection}\n\n## Compose secret 文件\n\n${['postgres_password', 'app_db_password', 'migrator_db_password', 'readonly_db_password', 'app_database_url', 'migrator_database_url', 'valkey_password', 'valkey_url', 'auth_secret', ...options.oauth.map((provider) => `${provider}_client_secret`), ...(options.turnstile ? ['turnstile_secret'] : [])].map((key) => `- secrets/${key}`).join('\n')}\n\n复制 deploy/selfhost/.env.example 后配置 namespace、同 SHA 镜像、域名、TLS 与受限 secret 文件；参考 deploy/selfhost/README.md 和 secrets.example。\n发布 CI 以 namespace 输入装配 IMAGE_NAMESPACE：\n\n    gh workflow run selfhost-publish.yml --ref main -f sha=<full-40-character-main-sha> -f namespace=${options.imageNamespace}\n\n生成副本的功能配置必须重新构建镜像。PR 不获得 registry 写入或服务器 secret，正式发布使用受信提交和完整集合 gate。\n${options.billingEnabled ? '迁移后运行 pnpm billing:seed，并配置模型与套餐授权。' : '应用现有数据库迁移；支付模块关闭。'}\nBOOTSTRAP_ADMIN_EMAILS 可选，仅 web，写在 .env（没有对应的 _FILE）；已验证且未封禁账号才提升；移除名单不会自动撤销管理员。\n自检仅验证单元测试；上线前独立完成 Compose、登录/空间、heartbeat、SHA 与恢复验收。\n\n## 交付材料状态\n\n部署/回滚：deploy/selfhost/deploy.sh；初始化：deploy/selfhost/init-server.sh；bundle：deploy/selfhost/release/bundle.py；外部代理：deploy/selfhost/compose.proxy.yaml。检查同 SHA 发布集合包含所需运行材料；有缺失时先补齐并重新发布。首次发布前核对镜像、部署与备份恢复验收。\n\n${missing.length ? missing.map((path) => `- 待交付：${path}`).join('\n') : '生成副本已继承现有发布/Compose 材料；仍需实际发布与部署验收。'}\n`
   }
+  // 写在最前面：看公开页不需要后面的任何一步
+  if (options.marketing)
+    report = report.replace(
+      '\n\n',
+      '\n\n## 第一步：先看公开页\n\n不建数据库、不填密钥，在项目根目录运行（用了 --skip-check 时先 pnpm install --frozen-lockfile）：\n\n    pnpm dev:demo\n\n终端会打印本地地址。登录和提交表单要接好数据库才能用。看构建后的样子用 pnpm preview:demo。\n\n',
+    )
   const entryChecklist = `## 页面与语言\n\n- ${options.marketing ? '营销页面已启用，/ 为营销首页。' : '营销页面关闭，/ 重定向至 /app，作为应用入口；营销路由不可用。'}\n- ${options.i18n ? `多语言已启用，默认语言 ${options.locale}；其他语言使用语言前缀。` : `仅编译所选默认语言 ${options.locale}；页面路径无语言前缀，其他语言前缀返回 404；不显示语言控件，忽略账号语言、cookie 与 Accept-Language。`}\n`
   report += `\n${entryChecklist}`
   if (checklist.plugins.length) {

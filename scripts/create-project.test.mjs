@@ -1416,6 +1416,11 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
       ),
       [],
     )
+    // 本地演示的命令留着，启动说明把它写在第一步
+    const { scripts } = JSON.parse(await readFile(join(target, 'apps/web/package.json'), 'utf8'))
+    assert.ok(scripts['dev:demo'] && scripts['preview:demo'])
+    const setup = await readFile(join(target, 'PROJECT_SETUP.md'), 'utf8')
+    assert.match(setup, /^# [^\n]*\n\n## 第一步：[^#]*pnpm dev:demo/)
     // 命令、流水线、体积上限与手册里都没有要用前置的步骤
     for (const path of ['package.json', 'apps/web/package.json', '.github/workflows/ci.yml'])
       assert.doesNotMatch(

@@ -1,3 +1,4 @@
+import { LOCAL_DEMO_HINT } from '@saas/config'
 import { withLogContext } from '@saas/shared/log'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { templateConfig } from '../template-config.ts'
@@ -91,6 +92,7 @@ describe('checkEnv（请求入口的环境校验）', () => {
       requestId: 'env-request',
       missing: ['HYPERDRIVE'],
       invalid: [],
+      hint: LOCAL_DEMO_HINT,
     })
     expect(logged).not.toContain(SECRET)
   })
@@ -109,8 +111,16 @@ describe('checkEnv（请求入口的环境校验）', () => {
       event: 'env.invalid',
       missing: [],
       invalid: ['HYPERDRIVE'],
+      hint: LOCAL_DEMO_HINT,
     })
     expect(logged).not.toContain(SECRET)
+  })
+
+  it('普通产物遇到本地演示的变量时返回 500，不当成演示', () => {
+    const error = captureErrors()
+    for (const SENTRY_ENVIRONMENT of ['production', 'staging', undefined])
+      expect(checkEnv({ ...completeEnv(), SENTRY_ENVIRONMENT, LOCAL_DEMO: '1' })?.status).toBe(500)
+    expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({ invalid: ['LOCAL_DEMO'] })
   })
 
   it('Queue 绑定形状非法时返回 500 并列出绑定名', () => {
@@ -183,6 +193,7 @@ describe('checkEnv（请求入口的环境校验）', () => {
         'TURNSTILE_SITE_KEY',
       ],
       invalid: ['TURNSTILE_SECRET_KEY'],
+      hint: LOCAL_DEMO_HINT,
     })
     expect(logged).not.toContain('google-secret')
   })

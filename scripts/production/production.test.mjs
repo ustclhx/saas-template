@@ -198,6 +198,18 @@ test('native ratelimits are rejected in every environment of every app', () => {
   }
 })
 
+test('the local demo switch is rejected in every environment', () => {
+  for (const environment of ['top-level', 'staging', 'production']) {
+    const config = webFixture()
+    const env = environment === 'top-level' ? config : config.env[environment]
+    env.vars = { ...env.vars, LOCAL_DEMO: '1' }
+    assert.match(
+      checkEnvs('web', config).join('\n'),
+      new RegExp(`web: ${environment} must not set LOCAL_DEMO`),
+    )
+  }
+})
+
 test('production must bind the same Durable Objects as staging', () => {
   const config = webFixture()
   config.env.staging.durable_objects = { bindings: [{ name: 'RATE_LIMITER', class_name: 'C' }] }

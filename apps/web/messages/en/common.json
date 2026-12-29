@@ -10,5 +10,6 @@
   "common_table_apply": "Apply",
   "common_table_reset": "Reset",
   "common_table_filters": "Filters",
-  "common_table_pagination": "Pagination"
+  "common_table_pagination": "Pagination",
+  "common_local_demo_notice": "This is a local demo with no database connected, so this form is turned off."
 }

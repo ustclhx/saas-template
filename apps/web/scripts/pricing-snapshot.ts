@@ -54,12 +54,13 @@ const buildState = globalThis as typeof globalThis & {
   __saasPricingSnapshot?: Promise<PricingCatalog>
 }
 
-export function pricingSnapshotPlugin(connectionString?: string): Plugin {
+/** `connectionString` 为 null 时直接用仓库示例（本地演示）；没给时照常提示构建期没有数据库 */
+export function pricingSnapshotPlugin(connectionString?: string | null): Plugin {
   let snapshot: PricingCatalog
   return {
     name: 'saas:pricing-snapshot',
     async config(_config, { command }) {
-      if (command === 'build') {
+      if (command === 'build' && connectionString !== null) {
         buildState.__saasPricingSnapshot ??= buildPricingSnapshot(connectionString)
         snapshot = await buildState.__saasPricingSnapshot
       } else {

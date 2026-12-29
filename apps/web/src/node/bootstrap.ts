@@ -1,9 +1,10 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EnvValidationError } from '@saas/config'
+import { EnvValidationError, LOCAL_DEMO_HINT, localDemoEnvError } from '@saas/config'
 import { loadNodeEnv } from '@saas/config/node'
 import { log } from '@saas/shared/log'
 import templateConfig from '../../../../template.config.ts'
+import { LOCAL_DEMO } from '../server/local-demo.ts'
 import { initializeNodeObservability } from './observability.ts'
 import { bridgeNodeObserver } from './observer-context.ts'
 
@@ -11,22 +12,34 @@ import { bridgeNodeObserver } from './observer-context.ts'
 const direct = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 let application: typeof import('./http.ts')
 try {
-  const config = direct ? loadNodeEnv({ templateConfig }) : undefined
-  const observer = config
+  if (direct && LOCAL_DEMO) {
+    const demoError = localDemoEnvError(process.env, true)
+    if (demoError) throw demoError
+  }
+  // 本地演示不读部署配置，也不上报错误
+  const config = direct && !LOCAL_DEMO ? loadNodeEnv({ templateConfig }) : null
+  const observer = direct
     ? await initializeNodeObservability({
-        dsn: config.SENTRY_DSN,
-        environment: config.SENTRY_ENVIRONMENT,
+        dsn: config?.SENTRY_DSN,
+        environment: config?.SENTRY_ENVIRONMENT,
         release: __APP_VERSION__,
       })
     : undefined
   // Nitro/Start 与数据库/缓存模块必须在 SDK 初始化完成后才加载。
   const applicationPath = './application.mjs'
   application = await import(applicationPath)
-  if (config && observer) await application.startNodeWeb(config, bridgeNodeObserver(observer))
+  if (observer) await application.startNodeWeb(config, bridgeNodeObserver(observer))
 } catch (error) {
   log.error(
     'node.web.start_failed',
-    error instanceof EnvValidationError ? { fields: [...error.missing, ...error.invalid] } : {},
+    error instanceof EnvValidationError
+      ? {
+          fields: [...error.missing, ...error.invalid],
+          ...(!['staging', 'production'].includes(process.env.SENTRY_ENVIRONMENT ?? '') && {
+            hint: LOCAL_DEMO_HINT,
+          }),
+        }
+      : {},
   )
   process.exit(1)
 }

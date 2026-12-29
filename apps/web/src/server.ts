@@ -63,11 +63,13 @@ import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
 import { createPricingRuntime, isPricingPage } from './server/cloudflare/pricing-runtime.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
+import { createDemoRuntime } from './server/demo-runtime.ts'
 import {
   FRONT_VERSION_HEADER,
   type FrontVersion,
   parseFrontVersion,
 } from './server/front-version.ts'
+import { LOCAL_DEMO } from './server/local-demo.ts'
 import { renderPage } from './server/render.ts'
 import { withRequestedPath } from './server/request-path.server.ts'
 import { getWebRuntime, type WebRuntime, withWebRuntime } from './server/runtime.ts'
@@ -93,7 +95,8 @@ const worker = instrumentWeb({
     return logged(
       request,
       async () =>
-        (await runPluginFetch(workerPlugins, request, env, ctx)) ??
+        // 演示没有插件要的绑定，它们的接口按不存在处理；插件页面是普通路由，不受影响
+        (LOCAL_DEMO ? undefined : await runPluginFetch(workerPlugins, request, env, ctx)) ??
         gatePublicApiRequest(request, templateConfig) ??
         indexNowKeyFile(request, templateConfig, env) ??
         (await withRequestedPath(request, async () =>
@@ -109,7 +112,8 @@ const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
 const cacheMonitor = createCacheFailureMonitor()
 
 export default {
-  fetch(request, env, ctx) {
+  fetch(request, workerEnv, ctx) {
+    const env = LOCAL_DEMO ? demoEnv(workerEnv) : workerEnv
     // 前置总会覆盖访客传来的这两个头。没有前置版本头说明请求没有经过前置（本地开发、构建期预渲染、尚未切换的环境）：
     // 此时不信任入站的 x-request-id（可被伪造，且会混入他人的检索结果），用自己生成的编号，健康接口的 front 为 null。
     const front = parseFrontVersion(request.headers.get(FRONT_VERSION_HEADER))
@@ -142,14 +146,20 @@ export default {
             return response
           }
           const response =
-            (invalid && isPricingPage(request)
+            (invalid && !LOCAL_DEMO && isPricingPage(request)
               ? await withWebRuntime(
                   createPricingRuntime(env, request, requestMeta, ctx, front),
                   () => degradedPricing(request),
                 )
               : invalid) ??
-            (await withWebRuntime(createCloudflareWebRuntime(env, requestMeta, ctx, front), () =>
-              worker.fetch(request, env, ctx),
+            (await withWebRuntime(
+              LOCAL_DEMO
+                ? createDemoRuntime(requestMeta, {
+                    background: createCloudflareBackgroundTasks(ctx),
+                    front,
+                  })
+                : createCloudflareWebRuntime(env, requestMeta, ctx, front),
+              () => worker.fetch(request, env, ctx),
             ))
           // WebSocket 升级（插件前置处理，如 Durable Object 连接）不能重新构造，原样返回
           if (response.status === 101) return response
@@ -180,6 +190,11 @@ export default {
     )
   },
 } satisfies ExportedHandler<Cloudflare.Env>
+
+/** 演示只留静态文件与环境名：本机 .dev.vars 里的密钥、绑定和错误上报地址都不往下传 */
+function demoEnv({ ASSETS, SENTRY_ENVIRONMENT }: Cloudflare.Env): Cloudflare.Env {
+  return { ASSETS, SENTRY_ENVIRONMENT } as Cloudflare.Env
+}
 
 // 只记录方法与路径：查询串可能带令牌（魔法链接、重置密码等）
 async function logged(request: Request, handle: () => Promise<Response>): Promise<Response> {

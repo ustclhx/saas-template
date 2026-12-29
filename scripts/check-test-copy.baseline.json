@@ -225,8 +225,7 @@
       "Chat": 1
     },
     "apps/web/e2e/analytics.spec.ts": {
-      "Back to home": 1,
-      "Subscribe to ": 1
+      "Back to home": 1
     },
     "apps/web/e2e/app-shell.spec.ts": {
       "Agents": 2,

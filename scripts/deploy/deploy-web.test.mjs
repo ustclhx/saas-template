@@ -1014,6 +1014,7 @@ test('配置或构建产物不对时在部署前停下', async (t) => {
     [{ front: { routes: [...ROUTES, ...custom('x.invalid')] } }, /x\.invalid 是占位值/],
     [{ dist: { workers_dev: true } }, /构建产物要写明 "workers_dev": false/],
     [{ dist: { preview_urls: undefined } }, /构建产物要写明 "preview_urls": false/],
+    [{ dist: { vars: { LOCAL_DEMO: '1' } } }, /本地演示，不能部署/],
     [{ dist: { account_id: 'e'.repeat(32) } }, /主 Worker 构建产物写的 account_id 不是本次/],
     [{ frontDist: { account_id: 'e'.repeat(32) } }, /前置构建产物写的 account_id 不是本次/],
     [

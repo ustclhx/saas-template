@@ -20,9 +20,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
+import { webOutput } from './local-demo-build.mjs'
 import { fallbackDevVars } from './prerender-env.ts'
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url))
+/** 主 Worker、前置与计数的产物目录；本地演示（local-demo.mjs）是另一个 */
+const OUTPUT = join(WEB_ROOT, webOutput('cloudflare'))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
@@ -185,7 +188,7 @@ export function localConfig(
   directory: string,
   change: (config: Config) => void = () => {},
 ): string {
-  const source = join(WEB_ROOT, 'dist', built, 'wrangler.json')
+  const source = join(OUTPUT, built, 'wrangler.json')
   if (!existsSync(source)) throw new Error(`缺少构建产物 ${source}，请先运行 pnpm build`)
   const {
     configPath: _,
@@ -196,7 +199,7 @@ export function localConfig(
   } = JSON.parse(readFileSync(source, 'utf8')) as Config
   config.main = join(dirname(source), config.main as string)
   if (config.assets)
-    config.assets = { ...(config.assets as object), directory: join(WEB_ROOT, 'dist/client') }
+    config.assets = { ...(config.assets as object), directory: join(OUTPUT, 'client') }
   change(config)
   const target = join(directory, built, 'wrangler.json')
   mkdirSync(dirname(target), { recursive: true })
@@ -205,6 +208,8 @@ export function localConfig(
 }
 
 export interface LocalSiteOptions {
+  /** 前置的端口；默认取一个空闲的 */
+  port?: number
   /** 主 Worker 的本地变量（.dev.vars 格式）；默认用构建时选中的，没有时用示例值 */
   devVars?: string
   /**
@@ -234,14 +239,18 @@ export interface LocalSite {
 
 export async function startLocalSite(options: LocalSiteOptions = {}): Promise<LocalSite> {
   const directory = localDirectory()
-  const [port, mainPort, limiterPort] = [await freePort(), await freePort(), await freePort()]
+  const [port, mainPort, limiterPort] = [
+    options.port ?? (await freePort()),
+    await freePort(),
+    await freePort(),
+  ]
   const mainConfig = localConfig('server', directory, (config) => {
     if (options.appUrl !== 'built')
       config.vars = { ...config.vars, APP_URL: `http://localhost:${port}` }
     options.prepareMain?.(config, directory)
     if (!options.mainOnlyFiles) return
     const client = join(directory, 'client')
-    cpSync(join(WEB_ROOT, 'dist/client'), client, {
+    cpSync(join(OUTPUT, 'client'), client, {
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
     })
@@ -250,7 +259,7 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
     config.assets = { ...(config.assets as object), directory: client }
   })
   // Turbo 缓存命中恢复的产物不含 .dev.vars（刻意不缓存），没有它时启动校验让所有页面返回 500
-  const selected = join(WEB_ROOT, 'dist/server/.dev.vars')
+  const selected = join(OUTPUT, 'server/.dev.vars')
   const devVars =
     options.devVars ??
     (existsSync(selected) ? readFileSync(selected, 'utf8') : fallbackDevVars()) ??

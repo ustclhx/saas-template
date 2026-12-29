@@ -1,12 +1,22 @@
 import { createPaymentRuntime } from '@saas/billing'
+import { LOCAL_DEMO } from '../../server/local-demo.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { readinessOrClosed } from '../billing/payment-readiness.server.ts'
 import { pricingCache } from './pricing-cache.server.ts'
 import type { ProjectPricingData } from './pricing-catalog.project.ts'
+import type { PricingCatalog } from './pricing-data.ts'
 import { serverPricingSnapshot } from './pricing-snapshot.server.ts'
 
 type PricingRuntime = Pick<WebRuntime, 'db' | 'config' | 'cache' | 'background' | 'purchaseClosed'>
+
+/** 演示没有数据库，直接用仓库示例，并且不开放购买；其他时候读缓存与业务库 */
+const readCatalog: (
+  runtime: Omit<PricingRuntime, 'config'>,
+  options?: { refresh?: boolean },
+) => Promise<PricingCatalog> = LOCAL_DEMO
+  ? async () => serverPricingSnapshot
+  : (runtime, options) => pricingCache.read(runtime, serverPricingSnapshot, options)
 
 /**
  * 只有公开目录可跨请求复用，支付可用性始终按当前请求计算。
@@ -20,7 +30,7 @@ export async function readMarketingPricing(
   runtime: PricingRuntime,
   { cachedOnly = false }: { cachedOnly?: boolean } = {},
 ) {
-  const cached = await pricingCache.read(runtime, serverPricingSnapshot, { refresh: !cachedOnly })
+  const cached = await readCatalog(runtime, { refresh: !cachedOnly })
   // 公开页面保留定价内容，支付未配置或配置错误时关闭全部购买入口。
   const providers = readinessOrClosed(() =>
     createPaymentRuntime(runtime.config, templateConfig.billing.providers, {
@@ -28,7 +38,7 @@ export async function readMarketingPricing(
       cache: runtime.cache,
     }),
   )
-  if (cached === serverPricingSnapshot)
+  if (cached === serverPricingSnapshot && !LOCAL_DEMO)
     return { plans: [], prices: [], providers, snapshot: true as const }
   const { project: _project, ...catalog } = cached
   return {
@@ -47,5 +57,5 @@ export async function readMarketingPricing(
 export async function readProjectPricing(
   runtime: Omit<PricingRuntime, 'config'>,
 ): Promise<ProjectPricingData | undefined> {
-  return (await pricingCache.read(runtime, serverPricingSnapshot)).project
+  return (await readCatalog(runtime)).project
 }
