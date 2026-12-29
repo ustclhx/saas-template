@@ -633,6 +633,19 @@ test('Nightly：手动运行可从其他分支跑测试，定时、推送、巡�
   }
 })
 
+/** Node 构建的 Vite 配置、共用入口，以及它们直接引入的 apps/web/scripts 构建脚本；应用源码由 CI 的 Node 目标覆盖 */
+function nodeBuildScripts() {
+  const entries = ['apps/web/vite.node.config.ts', 'apps/web/scripts/vite-shared.ts']
+  const direct = entries.flatMap((file) =>
+    [...read(file).matchAll(/from\s*['"](\.[^'"]+)['"]/g)].map((m) =>
+      relative(ROOT, resolve(dirname(join(ROOT, file)), m[1])).replaceAll('\\', '/'),
+    ),
+  )
+  return [
+    ...new Set([...entries, ...direct.filter((file) => file.startsWith('apps/web/scripts/'))]),
+  ]
+}
+
 test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、模板开关与依赖清单', () => {
   const required = {
     'selfhost-features.yml': [
@@ -642,7 +655,12 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
       'package.json',
       'apps/web/package.json',
     ],
-    'selfhost-images.yml': ['template.config.ts', 'pnpm-lock.yaml', 'package.json'],
+    'selfhost-images.yml': [
+      'template.config.ts',
+      'pnpm-lock.yaml',
+      'package.json',
+      ...(existsSync(join(ROOT, 'apps/web/vite.node.config.ts')) ? nodeBuildScripts() : []),
+    ],
     'selfhost-deploy.yml': ['deploy/selfhost/deploy.py'],
   }
   for (const [name, files] of Object.entries(required)) {
@@ -653,6 +671,11 @@ test('Selfhost 路径过滤覆盖任务直接读取的脚本、共用步骤、�
     for (const file of [...files, ...localActions(text).map((dir) => `${dir}/action.yml`)])
       assert.ok(matchesPaths(paths, file), `${name} 的路径表没有覆盖 ${file}`)
     assert.ok(!matchesPaths(paths, 'docs/ci.md'), `${name}：纯文档不触发`)
+    if (name === 'selfhost-images.yml')
+      assert.ok(
+        !matchesPaths(paths, 'apps/web/scripts/client-analytics.test.ts'),
+        `${name}：构建脚本的测试文件不触发`,
+      )
   }
 })
 

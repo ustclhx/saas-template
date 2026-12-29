@@ -95,6 +95,10 @@ const projectOwnedFiles = [
     guidance: 'put template launch check rules in apps/web/scripts/check-geo.mjs',
   },
   {
+    path: 'apps/web/scripts/vite-plugins.project.ts',
+    guidance: 'put template Vite plugins in apps/web/scripts/vite-shared.ts',
+  },
+  {
     path: 'apps/web/src/features/ai/chat-composer.project.tsx',
     guidance: 'put template composer estimate changes in apps/web/src/features/ai/model-picker.tsx',
   },

@@ -504,6 +504,7 @@ generatorTest(
       'apps/web/src/features/ai/chat-composer.project.tsx',
       'apps/web/scripts/critical-css.project.mjs',
       'apps/web/scripts/geo-facts.project.mjs',
+      'apps/web/scripts/vite-plugins.project.ts',
       'apps/web/src/features/seo/pages.project.ts',
       'apps/web/src/features/seo/private-paths.project.ts',
       'packages/db/src/settings.project.ts',

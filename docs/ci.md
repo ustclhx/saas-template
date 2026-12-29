@@ -132,12 +132,12 @@
   打这个标签（且改动命中路径表）时跑，之后同一 PR 的每次推送都带着标签，继续跑；没有该标签的推送里 job 被 `if` 跳过（显示为 skipped，不计分钟）；
   其他标签的事件同样跳过，并按 `run_id` 单独分组，不取消正在跑的运行。main push 按路径、标签与手动触发不受影响。
   所以 PR 上镜像或功能裁剪坏了，最晚在打标签时发现；`Selfhost deployment gates`（读 `deploy/selfhost/**` 与 `scripts/deploy/pricing-html.mjs`，约 1 分钟）仍按路径在每次推送上跑。
-  - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口与插件生成、`template.config.ts`；
+  - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口（含两种构建共用的 `vite-shared.ts` 与直接引入的构建脚本，不含测试文件）与插件生成、`template.config.ts`；
     应用源码本身由 CI 的 `node-build` 覆盖（§2：PR 上随这张路径表，main push 一律跑）。发布调用（`selfhost-publish.yml` 经 `workflow_call`）总是构建。
   - `Selfhost disabled features`（模板专用）：模板配置、`packages/config`、生成器及其导入的脚本、该测试自身与浏览器夹具、selfhost 材料、
     用到的共用步骤（`setup-workspace`、`install-chromium`）、锁文件与依赖清单。
   - `Selfhost deployment gates`：`deploy/selfhost/**`、`scripts/deploy/pricing-html.mjs`（定价页检查的规则，随发布包带上、在 web 容器里运行，测试也直接用它）与本 workflow。
-  - `scripts/ci/workflows.test.mjs` 核对路径表覆盖这些任务直接读取的文件：生成器与验收脚本的 import 闭包、用到的本地 action 及其嵌套引用、
+  - `scripts/ci/workflows.test.mjs` 核对路径表覆盖这些任务直接读取的文件：生成器与验收脚本的 import 闭包、Node 构建入口直接引入的构建脚本、用到的本地 action 及其嵌套引用、
     模板开关与依赖清单，且纯文档改动不触发。增减任务读取的文件时同步路径表与该测试。
 - 发版后标签运行失败时，按发版闸门处理：修复并发补丁版本，衍生项目先不要同步该版本。
 - 用 runner 自带 dockerd 的默认 driver；实测 `type=gha` 层缓存反而更慢，不要加回。

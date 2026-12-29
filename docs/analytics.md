@@ -200,6 +200,8 @@ pvuv 同样由 `check-wrangler-envs` 校验映射格式和环境间 site ID 隔�
 
 在 `template.config.ts` 设置 `analytics.clarityProjectId` 后才加载，只在公开页面运行（水合后到过带令牌地址的文档除外），遵守 DNT / GPC；站内导航进入应用区时整页刷新以卸载脚本（目标地址带令牌参数也一样），进入公开页面里带令牌的地址时就地停掉、不刷新。Clarity 会录制会话，启用前须更新隐私政策；它不产生漏斗事件，不作为转化真相源。
 
+PostHog、Clarity 与 Cloudflare Web Analytics 没在 `template.config.ts` 启用时，代码不进浏览器生产包（`apps/web/scripts/client-analytics.ts`，构建时按配置裁掉；启用条件与运行时一致，选了 PostHog 但没填 key 也算没启用）。启用或关闭后要重新构建。开发服务器不裁。
+
 ## 8. pvuv 页面统计
 
 pvuv 默认关闭。在 web 的对应环境配置下列公开值，Cloudflare 写在 `apps/web/wrangler.jsonc` 的 `vars`，自托管写在 `.env`。自托管的预渲染页面在构建时取 `template.config.ts` 的 `analytics.pvuvSite` 和 `analytics.pvuvSites`。这些变量仅用于 web。

@@ -139,6 +139,10 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 **上线检查的必含文字** `apps/web/scripts/geo-facts.project.mjs`：`PROJECT_GEO_FACTS` 按页面登记不执行脚本也必须读到的文字（产品定位、关键数字、价格等），
 默认空；`check:geo` 按它核对，留空时检查不通过，多站点可按域名分开登记，见 [上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。从衍生项目生成新项目时清空。
 
+**项目自己的 Vite 插件与构建前生成步骤** `apps/web/scripts/vite-plugins.project.ts`：`projectVitePlugins(target)` 返回的插件在本地开发、端到端测试、
+Cloudflare 构建与自托管构建里都会加载，默认空。往 `public/` 写文件这类构建前步骤挂在插件的 `config` 钩子上，不写成 `package.json` 里 dev / build 的前置命令：
+Nightly 的端到端测试和自托管都直接启动 Vite，不会运行那些命令。新的公开路径登记进 `apps/web/src/server/static-files.ts`，没登记时 `pnpm build` 会停下。生成步骤会执行多次，要能重复运行；脚本放在 `apps/web/scripts/`，根目录 `scripts/` 大多不进自托管镜像。
+
 **不让搜索引擎进的路径** `apps/web/src/features/seo/private-paths.project.ts`：`PROJECT_PRIVATE_PATHS` 登记项目自己需登录的入口（如 `/buy`、`/create`），默认空。
 登记后 `robots.txt` 禁抓、页面与跳转响应都带 `noindex, nofollow`，`check:geo` 一并核对。可索引页的地址等于它、在它之下或只是开头相同（如 `/create-guide`）时构建直接失败，要给页面改名或改登记；应用区与登录类页面在模板的 `private-paths.ts`，不用重复写。
 
