@@ -1,7 +1,6 @@
-// 在构建产物上检查：数据库不可用时，函数、页面与接口只返回固定错误和通用提示。
+// 在构建产物上逐条核对错误出口：只返回固定错误与通用提示，并在服务端留下这次请求的诊断记录。
 // 用法（先构建 web）：node scripts/check-error-exit.mjs
-// 所有依赖都在本机：数据库端口由本进程占住并立即断开连接，Sentry 指向本机接收端，会话是假值；
-// 在只含必要变量的子进程里运行，配置与存储放临时目录。只输出每条出口的结论，不输出日志与事件的内容。
+// 依赖都在本机，数据是假值；在只含必要变量的子进程里运行，文件放新建的临时目录。只输出每条出口的结论。
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -12,26 +11,82 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 
-const DIRECTORY = 'ERROR_EXIT_DIRECTORY'
-if (!process.env[DIRECTORY]) {
+// 只有父进程启动子进程时带上；直接运行一律先清理环境
+const ISOLATED = '--isolated'
+
+function isolated() {
   const directory = mkdtempSync(join(tmpdir(), 'error-exit-'))
   try {
-    const { status } = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+    const { status } = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ISOLATED], {
       stdio: 'inherit',
       env: {
         PATH: process.env.PATH,
         HOME: directory,
         TMPDIR: directory,
         WRANGLER_SEND_METRICS: 'false',
-        [DIRECTORY]: directory,
       },
     })
     process.exitCode = status ?? 1
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
-} else await main(process.env[DIRECTORY])
+}
+
+const parsed = (text) => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+/** 运行时输出里的结构化日志；行首可能有本地工具加的级别标记与颜色 */
+export function logEntries(output) {
+  return output.split('\n').flatMap((line) => {
+    const start = line.indexOf('{"level":')
+    return (start < 0 ? null : parsed(line.slice(start, line.lastIndexOf('}') + 1))) ?? []
+  })
+}
+
+/** 接收端收到的异常事件：每个请求体按行分成信封头、条目头与条目 */
+export function errorEvents(bodies) {
+  return bodies
+    .flatMap((body) => body.split('\n').map(parsed))
+    .filter((item) => Array.isArray(item?.exception?.values))
+}
+
+const KIND = /^database_error\b/
+/** 按来源列出目标诊断：Sentry 事件，或指定事件名的日志 */
+const isTarget = {
+  Sentry: (event) => event.exception.values.some(({ value }) => KIND.test(value)),
+  'admin.gate_unavailable': (entry) => KIND.test(entry.error?.message),
+  'auth.library_log': (entry) => KIND.test(entry.errorType),
+}
+
+/** 这次请求有没有留下目标诊断：先按请求编号匹配，再核对来源与错误类型 */
+export function hasDiagnosis(source, requestId, { logs, events }) {
+  if (!requestId) return false
+  return source === 'Sentry'
+    ? events.some((event) => event.tags?.requestId === requestId && isTarget.Sentry(event))
+    : logs.some(
+        (entry) =>
+          entry.requestId === requestId && entry.event === source && isTarget[source](entry),
+      )
+}
+
+/** 这次请求有没有自己的请求日志，且路径与状态一致 */
+export function hasRequestLog(requestId, path, status, logs) {
+  return logs.some(
+    (entry) =>
+      Boolean(requestId) &&
+      entry.requestId === requestId &&
+      entry.event === 'http.request' &&
+      entry.path === path &&
+      entry.status === status,
+  )
+}
 
 function listen(server) {
   return new Promise((done, reject) => {
@@ -57,7 +112,8 @@ function notices(root) {
   return found
 }
 
-async function main(directory) {
+async function main() {
+  const directory = mkdtempSync(join(tmpdir(), 'run-'))
   const root = fileURLToPath(new URL('..', import.meta.url))
   const built = join(root, 'dist/server/wrangler.json')
   if (!existsSync(built)) throw new Error('缺少构建产物 apps/web/dist，请先构建 web')
@@ -137,7 +193,7 @@ async function main(directory) {
     return check()
   }
 
-  /** 换一个新的运行实例：Sentry 会丢掉同一实例里连续的相同错误，上报 Sentry 的出口各用一个才能分别核对 */
+  /** 换一个新的运行实例：同一实例里连续的相同事件只发一次，各用一个才能分别核对 */
   const start = async () => {
     const worker = await unstable_startWorker({
       config: configFile,
@@ -159,7 +215,7 @@ async function main(directory) {
     const id = createHash('sha256')
       .update('src/features/settings/account.functions.ts--getAccount_createServerFn_handler')
       .digest('hex')
-    const check = async (name, path, headers, status, notice, sources) => {
+    const check = async (name, path, headers, status, notice, source) => {
       const before = { log: log.length, events: events.length, connections }
       const problems = []
       const expect = (ok, message) => {
@@ -172,8 +228,11 @@ async function main(directory) {
       })
       const text = await response.text()
       expect(response.status === status, `状态是 ${response.status}，应为 ${status}`)
-      if (notice instanceof RegExp) expect(notice.test(text), '没有返回固定错误')
-      else if (notice)
+      const requestId = response.headers.get('x-request-id')
+      expect(requestId, '响应没有请求编号')
+      if (typeof notice === 'string') expect(text === notice, '正文不是既有的固定正文')
+      else if (notice instanceof RegExp) expect(notice.test(text), '没有返回固定错误')
+      else
         expect(
           notice.some((title) => text.includes(title.replaceAll("'", '&#x27;'))),
           '没有显示通用提示',
@@ -185,16 +244,21 @@ async function main(directory) {
         日志: () => log.slice(before.log),
         Sentry: () => events.slice(before.events).join('\n'),
       }
-      for (const source of sources)
-        expect(
-          await until(() => written[source]().includes('database_error')),
-          `${source}里没有数据库错误`,
-        )
-      const line = `"path":"${path.split('?')[0]}","status":${status}`
-      expect(await until(() => written.日志().includes(line)), '日志里没有这次请求')
-      for (const [source, read] of Object.entries(written)) {
+      const recorded = () => ({
+        logs: logEntries(written.日志()),
+        events: errorEvents(events.slice(before.events)),
+      })
+      expect(
+        await until(() => hasDiagnosis(source, requestId, recorded())),
+        `${source} 里没有这次请求的目标错误`,
+      )
+      expect(
+        await until(() => hasRequestLog(requestId, path, status, recorded().logs)),
+        '日志里没有这次请求',
+      )
+      for (const [place, read] of Object.entries(written)) {
         const found = count(read())
-        expect(found === 0, `${source}里有 ${found} 类不该出现的内容`)
+        expect(found === 0, `${place}里有 ${found} 类不该出现的内容`)
       }
       if (problems.length > 0) failures.push(`${name}：${problems.join('；')}`)
       else passed.push(`${name} ${response.status}`)
@@ -206,18 +270,17 @@ async function main(directory) {
       origin,
     })
     const html = () => ({ accept: 'text/html' })
-    /**
-     * 每条出口：地址、请求头、预期状态、正文断言，以及数据库错误应出现在哪里。
-     * 函数与页面的错误上报 Sentry，后台入口与会话接口自己记日志；页面请求本身另有一行带状态的请求日志。
-     */
+    // 认证库对这个接口的既有固定正文
+    const session = '{"message":"Failed to get session","code":"FAILED_TO_GET_SESSION"}'
+    // 每条出口：地址、请求头、预期状态、正文、目标诊断的来源
     const rounds = [
-      [['函数', `/_serverFn/${id}`, rpc, 200, /internal-error/, ['Sentry']]],
+      [['函数', `/_serverFn/${id}`, rpc, 200, /internal-error/, 'Sentry']],
       [
-        ['应用页面', '/app', html, 500, titles[500], ['Sentry']],
-        ['后台页面', '/admin', html, 503, titles[503], ['日志']],
-        ['会话接口', '/api/auth/get-session', () => ({}), 500, null, ['日志']],
+        ['应用页面', '/app', html, 500, titles[500], 'Sentry'],
+        ['后台页面', '/admin', html, 503, titles[503], 'admin.gate_unavailable'],
+        ['会话接口', '/api/auth/get-session', () => ({}), 500, session, 'auth.library_log'],
       ],
-      [['账号页面', '/account', html, 500, titles[500], ['Sentry']]],
+      [['账号页面', '/account', html, 500, titles[500], 'Sentry']],
     ]
     for (const round of rounds) {
       await site?.worker.dispose()
@@ -242,4 +305,9 @@ async function main(directory) {
       : `错误出口检查通过：${passed.join('，')}\n`,
     () => process.exit(failures.length > 0 ? 1 : 0),
   )
+}
+
+if (isMain(import.meta.url)) {
+  if (process.argv[2] === ISOLATED) await main()
+  else isolated()
 }

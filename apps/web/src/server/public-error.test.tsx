@@ -29,20 +29,19 @@ import { startInstance } from '../start.ts'
 import { type internalErrors, isInternalError } from './public-error.ts'
 
 const PRIVATE = 'fixture-value'
-const queryError = () =>
-  Object.assign(new Error(`Failed query: select ${PRIVATE}`, { cause: new Error(PRIVATE) }), {
-    query: `select ${PRIVATE}`,
-    params: [PRIVATE],
-  })
+const unknownError = () =>
+  Object.assign(new Error(PRIVATE, { cause: new Error(PRIVATE) }), { detail: PRIVATE })
 
 const unknownErrors: [string, () => unknown][] = [
-  ['未知异常', queryError],
+  ['未知异常', unknownError],
   ['TypeError', () => new TypeError(PRIVATE)],
   ['不公开的 AppError', () => new AppError('PRIVATE_CODE', PRIVATE, { expose: false })],
-  ['AggregateError', () => new AggregateError([queryError()], PRIVATE)],
+  ['AggregateError', () => new AggregateError([unknownError()], PRIVATE)],
   ['Better Auth 的 5xx', () => new APIError('INTERNAL_SERVER_ERROR', { message: PRIVATE })],
   ['没有错误码的 APIError', () => Object.assign(new Error(PRIVATE), { name: 'APIError' })],
-  ['函数内部的 ZodError', () => z.object({ a: z.string() }).safeParse({ a: 1 }).error],
+  ['校验错误', () => z.object({ a: z.string() }).safeParse({ a: 1 }).error],
+  // 框架把入参校验的 issues 写成 JSON 放进 message
+  ['入参校验错误', () => new Error(JSON.stringify([{ code: PRIVATE, path: [PRIVATE] }]))],
 ]
 
 /** 按注册到 Start 的适配器走一遍；没有适配器接手时返回 undefined */
@@ -52,7 +51,7 @@ async function exit(error: unknown) {
     item.test(error),
   )
   if (!adapter) return undefined
-  const sent = adapter.toSerializable(error as Error) as string | null
+  const sent = adapter.toSerializable(error as Error)
   return { sent, restored: adapter.fromSerializable(sent) }
 }
 
@@ -60,13 +59,14 @@ it.each(unknownErrors)('%s 换成固定的错误码与文字', async (_, create)
   const result = await exit(create())
   expect(result?.sent).toBeNull()
   expect(result?.restored).toMatchObject({ code: INTERNAL_ERROR_CODE, message: 'Internal error' })
+  expect(Object.keys(result?.restored ?? {})).toEqual(['code'])
   expect(result?.restored.cause).toBeUndefined()
   expect(isInternalError(result?.restored)).toBe(true)
 })
 
 it('有意公开的错误按原格式传 message', async () => {
   for (const error of [
-    new AppError('RATE_LIMITED', 'Try later', { status: 429, cause: queryError() }),
+    new AppError('RATE_LIMITED', 'Try later', { status: 429, cause: unknownError() }),
     new AppError('CACHE_UNAVAILABLE', 'Cache is unavailable', { status: 503 }),
     APIError.from('CONFLICT', { code: 'ACCOUNT_SWITCHED', message: 'Switched' }),
     new Error(ADMIN_UNAVAILABLE),
@@ -128,7 +128,7 @@ it('函数抛出普通业务对象时，浏览器收到的内容不变', async (
 })
 
 it('函数抛出未知错误时返回固定错误，公开的业务错误不变', async () => {
-  const unknown = await call(queryError())
+  const unknown = await call(unknownError())
   expect(unknown.sent).not.toContain(PRIVATE)
   expect(isInternalError(unknown.received)).toBe(true)
   const error = new AppError('RATE_LIMITED', 'Try later', { status: 429 })
@@ -141,22 +141,6 @@ it('函数抛出未知错误时返回固定错误，公开的业务错误不变'
 it('跳转、404 与 Response 不换成固定错误', async () => {
   for (const value of [redirect({ href: '/login' }), notFound(), new Response('x')])
     expect(await exit(value)).toBeUndefined()
-})
-
-it('入参校验错误只保留错误码与位置', async () => {
-  const schema = z.strictObject({
-    slug: z.string(),
-    note: z.string().refine(() => false, { error: (issue) => `bad ${String(issue.input)}` }),
-  })
-  const { error } = schema.safeParse({ slug: 1, note: PRIVATE, [PRIVATE]: 1 })
-  // 框架的 execValidator 就是这样包装的
-  const result = await exit(new Error(JSON.stringify(error?.issues, undefined, 2)))
-  expect(result?.sent).not.toContain(PRIVATE)
-  expect(JSON.parse(result?.restored.message ?? '')).toEqual([
-    { code: 'invalid_type', path: ['slug'], message: 'INVALID_INPUT' },
-    { code: 'custom', path: ['note'], message: 'INVALID_INPUT' },
-    { code: 'unrecognized_keys', path: [], message: 'INVALID_INPUT' },
-  ])
 })
 
 /** 用框架真实的渲染与水合流程输出一页 */
@@ -207,12 +191,12 @@ beforeEach(() => {
 
 it('页面数据读取、进入前检查与延迟数据失败时返回固定错误', async () => {
   const fail = () => {
-    throw queryError()
+    throw unknownError()
   }
   const pages = await Promise.all([
     html({ loader: fail }),
     html({ beforeLoad: fail }),
-    html({ loader: () => ({ later: Promise.reject(queryError()) }) }),
+    html({ loader: () => ({ later: Promise.reject(unknownError()) }) }),
   ])
   expect(pages[0]).toContain('failed')
   expect(pages[1]).toContain('failed')
@@ -220,7 +204,6 @@ it('页面数据读取、进入前检查与延迟数据失败时返回固定错�
   for (const page of pages) {
     expect(page).toContain('internal-error')
     expect(page).not.toContain(PRIVATE)
-    expect(page).not.toContain('Failed query')
   }
 })
 
