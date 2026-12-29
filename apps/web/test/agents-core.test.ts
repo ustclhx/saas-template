@@ -453,6 +453,7 @@ async function start(
     abortSignal: options.abortSignal,
     ...(options.onSettled ? { onSettled: options.onSettled } : {}),
     ...(options.beforeStep ? { beforeStep: options.beforeStep } : {}),
+    ...(options.active ? { active: options.active } : {}),
     store,
     tools: () => testTools,
   })
@@ -786,7 +787,10 @@ describe.skipIf(!enabled)('审阅修复（B1–B5）', () => {
     expect((await b.run.done).status).toBe('awaiting_approval')
     expect(store.value?.turnId).toBe(b.run.turn.turnId)
     // A 之后才结束：被取代后中止，不能清掉 B 的记录
-    for (;;) if ((await readerA.read()).done) break
+    let received = 0
+    while (!(await readerA.read()).done) received += 1
+    // 立即中止：远没有读到全部 200 块
+    expect(received).toBeLessThan(100)
 
     expect((await a.run.done).status).toBe('stopped')
     expect(store.value?.turnId).toBe(b.run.turn.turnId)
