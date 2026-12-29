@@ -22,7 +22,7 @@ it('分享页、分享卡片与令牌在路径里的接口出错时，上报的�
 })
 
 it.each(['Referer', 'referer'])('上报的来源页地址（%s）与请求地址同样处理，其他头照旧', (name) => {
-  const headers = (referer: string) =>
+  const headers = (referer: unknown) =>
     sentryBeforeSend({
       request: { url: 'https://app.test/', headers: { [name]: referer, accept: '*/*' } },
     }).request.headers
@@ -34,6 +34,11 @@ it.each(['Referer', 'referer'])('上报的来源页地址（%s）与请求地址
     [name]: 'https://app.test/zh/s/:token',
     accept: '*/*',
   })
+  expect(headers('//app.test/s/sample/SECRET?a=1')).toEqual({
+    [name]: 'https://app.test/s/:token',
+    accept: '*/*',
+  })
+  expect(headers(['https://app.test/s/sample/SECRET'])).toEqual({ accept: '*/*' })
 })
 
 it('Sentry 事件脱敏且保留请求身份标签与源码堆栈', () => {

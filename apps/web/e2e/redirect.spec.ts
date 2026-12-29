@@ -79,12 +79,19 @@ test('未登录打开各级页面都带上原地址，后台照旧 404', async (
       loginFor(path),
     ])
   }
+  if (templateConfig.billing.enabled) {
+    // 取消支付的回跳不带编号，照常带回；路由先把 true 规范成带引号的字符串，再转登录页
+    const canceled = '/app/no-session/billing-return?provider=paypal&canceled='
+    const response = await request.get(`${canceled}true`)
+    expect(relative(response.url())).toBe(loginFor(`${canceled}%22true%22`))
+  }
   for (const path of [
     '/app/%2f%2fevil.example',
     '/app/%5cevil.example',
     // 带令牌或过长的原地址不进登录页地址
     '/app/no-session/chat/context?token=T',
     '/app/no-session/billing-return?provider=paypal&token=T',
+    '/app/no-session/billing-return?provider=paypal&subscription_id=I-1&ba_token=BA-1',
     `/app/no-session?q=${'a'.repeat(2000)}`,
   ]) {
     const response = await request.get(path, { maxRedirects: 0 })

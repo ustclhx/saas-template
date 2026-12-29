@@ -69,13 +69,19 @@ function reportedUrl(url: string): string {
   return `${origin}${reportedPath(bare.slice(origin.length))}`
 }
 
-/** 错误上报里的请求头：来源页地址按请求地址的规则处理，其余交给 redact */
+/** 错误上报里的来源页地址：按请求地址的规则处理；`//主机/路径` 补上协议当完整地址处理，不是字符串的丢弃 */
+function reportedReferer(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return reportedUrl(value.startsWith('//') ? `https:${value}` : value)
+}
+
+/** 错误上报里的请求头：来源页地址单独处理，其余交给 redact */
 function reportedHeaders(headers: unknown): unknown {
   if (typeof headers !== 'object' || headers === null) return headers
   return Object.fromEntries(
     Object.entries(headers).map(([name, value]) => [
       name,
-      name.toLowerCase() === 'referer' && typeof value === 'string' ? reportedUrl(value) : value,
+      name.toLowerCase() === 'referer' ? reportedReferer(value) : value,
     ]),
   )
 }

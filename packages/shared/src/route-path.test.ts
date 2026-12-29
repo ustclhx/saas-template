@@ -21,6 +21,8 @@ it.each([
   ['/app/acme/billing-return', '?provider=stripe&providerRef=cs_test_1'],
   ['/app/acme/billing-return', '?provider=paypal&token=T&PayerID=P'],
   ['/app/acme/billing-return', '?provider=paypal&subscription_id=I-1&ba_token=BA-1&token=T'],
+  ['/app/acme/billing-return', '?provider=paypal&subscription_id=I-1'],
+  ['/app/acme/billing-return', '?provider=paypal&ba_token=BA-1'],
   ['/zh/accept-invitation', '?from=mail&id=1'],
   // 登录、注册的回跳地址里套着的令牌、邀请与分享地址
   ['/login', '?redirect=%2Faccept-invitation%3Fid%3D1'],
@@ -39,6 +41,8 @@ it.each([
   ['/services', '?id=1'],
   ['/login', '?redirect=%2Fapp%2Facme'],
   ['/login', '?redirect=%2Fsettings%2Fprofile'],
+  ['/app/acme/billing-return', '?provider=paypal&canceled=true'],
+  ['/admin/billing/subscriptions', '?subscription=1&provider_subscription_id=I-1'],
   ['/reset-password', ''],
   ['/blog', '?q=token'],
 ])('普通地址：%s%s', (pathname, search) => {
@@ -53,10 +57,9 @@ it('错误上报的路径：分享与令牌在路径里的接口遮掉，其余�
   expect(reportedPath('/Blog/My-Post')).toBe('/Blog/My-Post')
 })
 
-// 项目没有登记参数时，规则与登记清单出现之前逐字相同
 it('没有登记项目参数时只有模板自带的规则', () => {
   expect(tokenQueryPattern([])).toBe(
-    `[?&](?:token|providerRef)=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`,
+    `[?&](?:token|providerRef|subscription_id|ba_token)=|/accept-invitation/?\\?(?:[^#]*&)?id=|=(?:https?://[^/?&#]*)?(?:/[a-z]{2,3}(?:-[a-z0-9]{2,8})?)?(?:${PVUV_SHARE_PATHS.join('|')})/`,
   )
 })
 

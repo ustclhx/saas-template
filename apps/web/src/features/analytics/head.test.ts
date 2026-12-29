@@ -184,6 +184,9 @@ describe('Cloudflare 守门代码', () => {
       ['/login?redirect=%2Fapp', false],
       ['/app/demo/chat/context?token=T', true],
       ['/app/demo/billing-return?provider=stripe&providerRef=cs_1', true],
+      ['/app/demo/billing-return?provider=paypal&subscription_id=I-1', true],
+      ['/app/demo/billing-return?provider=paypal&ba_token=BA-1', true],
+      ['/app/demo/billing-return?provider=paypal&canceled=true', false],
       ['/pricing?utm_source=x&id=1', false],
       ['/pricing?q=100%', false],
     ] as const) {

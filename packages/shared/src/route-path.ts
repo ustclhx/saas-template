@@ -311,12 +311,13 @@ const STATS_PARAMS = new Set(
 )
 
 /** 模板自带的令牌参数名；项目自己的登记在 token-params.project.ts */
-const TEMPLATE_TOKEN_PARAMS = ['token', 'providerRef'] as const
+const TEMPLATE_TOKEN_PARAMS = ['token', 'providerRef', 'subscription_id', 'ba_token'] as const
 const TOKEN_PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
 /**
  * 查询参数里带令牌的地址，在「路径 + 查询」反复解码后的文本上匹配（不区分大小写）：
- * - 任何页面的 `token=` 与 `providerRef=`：重置密码、临时对话 `/app/…/chat/context`、PayPal 与 Stripe 支付回跳；
+ * - 任何页面的 `token=`、`providerRef=`、`subscription_id=`、`ba_token=`：重置密码、临时对话 `/app/…/chat/context`、
+ *   PayPal（含订阅）与 Stripe 支付回跳；
  * - 项目登记的参数名（`projectParams`），与上一条同样处理；
  * - 空间邀请 `/accept-invitation?id=…`，以及登录、注册页 `redirect=` 里套着的邀请、令牌或分享地址。
  * 参数名会拼进正则，不合格式的直接抛错，不忽略：忽略等于这个令牌继续被统计脚本读到。
