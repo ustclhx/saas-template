@@ -119,10 +119,15 @@
   被取消的 main CI 没有成功结论，该 SHA 过不了常规发布（`live` 阶段的生产发布要求成功 CI；紧急修复只能手动触发 `deploy-production` 并填写原因来绕过 CI）。
 - 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
   部署与发布（`deploy-production`、`selfhost-publish`，带预发的仓库另有 `deploy-staging`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
-  连续合并或连推两个 `v*` tag 时每个提交都部署；带预发的仓库，每个提交的 staging 成功记录也不会丢（生产发布门禁：提交在 main 历史上并经 `production` environment 人工审批；常规发布还要求同一 SHA 有成功的 main push CI，`RELEASE_PHASE=testing` 或手动触发并填写原因的 `hotfix` 只免 CI，其余不免；带预发的仓库另要求该 SHA 有成功的 staging 部署，见 `scripts/production/check-release.mjs`）。
+  连推两个 `v*` tag 时每个都部署（生产发布门禁：提交在 main 历史上并经 `production` environment 人工审批；常规发布还要求同一 SHA 有成功的 main push CI，`RELEASE_PHASE=testing` 或手动触发并填写原因的 `hotfix` 只免 CI，其余不免；带预发的仓库另要求该 SHA 有成功的 staging 部署，见 `scripts/production/check-release.mjs`）。
   `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
   `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
   `nightly`、`backup-production` 保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。
+
+<!-- staging-only:start -->
+- 带预发的仓库：排队按检查跑完的先后，两次合并挨得近时旧提交可能排在新提交后面。`deploy-staging` 自动发布前先比对线上版本号，
+  已包含目标提交就跳过；手动发布与重跑不比较，退回旧版本用手动发布。跳过的运行不算预发成功，要正式发布那个提交时先手动发布一次预发。
+<!-- staging-only:end -->
 
 ## 5. 自托管镜像
 

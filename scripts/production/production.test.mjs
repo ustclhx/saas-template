@@ -741,7 +741,7 @@ test('发布命令入口按真实文件布局决定是否查预发：有预发�
   ]
   // 替身 gh：按查询的工作流返回对应运行记录；替身 git：提交都在 main 上
   const bins = {
-    gh: 'case "$*" in *deploy-staging.yml*) printf "%s" "$STAGING_RUNS" ;; *) printf "%s" "$CI_RUNS" ;; esac',
+    gh: 'case "$*" in */jobs\\?*) echo success ;; *deploy-staging.yml*) printf "%s" "$STAGING_RUNS" ;; *) printf "%s" "$CI_RUNS" ;; esac',
     git: 'case "$1" in show) echo 2026-12-01T00:00:00Z ;; esac',
   }
   const release = (staging, runs) => {

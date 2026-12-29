@@ -108,8 +108,12 @@ const committedAtViaGit = async (sha) =>
  * 由标题认目标：自动发布只看合并后的一段时间，手动重发很少，从合并时查到现在。
  * 翻页有上界：带这些条件的查询，GitHub 最多返回 1000 条，即 10 页
  * （https://docs.github.com/en/rest/actions/workflow-runs ，2026-12-28 核对）；超出的当作没有，不会误放行。
+ * 线上已经更新时自动发布会跳过 deploy、整次运行仍算成功（deploy-staging.yml 的 order），所以成功的还要确认 deploy 真的跑成了。
  */
-export async function stagingRunsViaGh(sha, { exec, committedAt = committedAtViaGit } = {}) {
+export async function stagingRunsViaGh(
+  sha,
+  { exec = promisify(execFile), committedAt = committedAtViaGit } = {},
+) {
   const since = Date.parse(await committedAt(sha))
   if (Number.isNaN(since)) throw new Error('release check: cannot read the commit time')
   const time = (value) => new Date(value).toISOString().replace('.000Z', 'Z')
@@ -123,7 +127,16 @@ export async function stagingRunsViaGh(sha, { exec, committedAt = committedAtVia
     }),
     await query({ branch: 'main', event: 'workflow_dispatch', created: `>=${time(since)}` }),
   ]
-  return runs.flat()
+  const deployed = async (run) => {
+    if (!deployedTarget(run, sha) || !runSucceeded(run)) return true
+    const path = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${run.id}/jobs?filter=all&per_page=100`
+    const jq = '.jobs[] | select(.name == "deploy") | .conclusion'
+    const { stdout } = await exec('gh', ['api', '--paginate', path, '--jq', jq])
+    return stdout.split('\n').includes('success')
+  }
+  const all = runs.flat()
+  const kept = await Promise.all(all.map(deployed))
+  return all.filter((_, index) => kept[index])
 }
 
 if (isMain(import.meta.url)) {

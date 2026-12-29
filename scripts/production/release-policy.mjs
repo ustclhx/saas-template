@@ -38,7 +38,7 @@ export async function workflowRunsViaGh(workflow, filter, exec = execFileAsync) 
     '--paginate',
     `repos/${repo}/actions/workflows/${workflow}/runs?${query}`,
     '--jq',
-    '.workflow_runs[] | {head_sha, head_branch, event, status, conclusion, display_title}',
+    '.workflow_runs[] | {id, head_sha, head_branch, event, status, conclusion, display_title}',
   ])
   // --paginate 配 --jq 时每条记录一行（跨页连续输出）
   return stdout
