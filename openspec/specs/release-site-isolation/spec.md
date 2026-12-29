@@ -10,7 +10,7 @@
 staging 与生产部署后 SHALL 校验 sitemap（含子地图）、robots、`llms.txt`、canonical、hreflang、`og:url`、favicon 的地址都属于当前环境 APP_URL 且可访问；任一不符 MUST 使部署流程失败。
 
 #### Scenario: sitemap 指向他站
-- **WHEN** `sitemap.xml` 的 `<loc>` 指向 `https://arcanumber.com/sitemap/en.xml`
+- **WHEN** `sitemap.xml` 的 `<loc>` 指向 `https://derived.example/sitemap/en.xml`
 - **THEN** 门禁失败并指出该地址
 
 #### Scenario: 子地图 404
@@ -33,7 +33,7 @@ staging 与生产部署后 SHALL 校验 sitemap（含子地图）、robots、`ll
 - **THEN** 门禁失败
 
 #### Scenario: 多站页面带了他站映射
-- **WHEN** 检查 `https://arcanumber.com/`，页面给出的站点映射把 `arcanumber.com` 指向 `ganjiday.com`
+- **WHEN** 检查 `https://example.com/`，页面给出的站点映射把 `example.com` 指向 `example.org`
 - **THEN** 门禁失败
 
 ### Requirement: 静态配置检查

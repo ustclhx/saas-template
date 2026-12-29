@@ -4,7 +4,7 @@
 //    在路径含空格或中文、或经符号链接运行时判断失败，检查脚本会什么都不做并以 0 退出（见 is-main.mjs）。
 // 2. 禁止把由 import.meta.url 构造的 URL 的 pathname 当文件系统路径（如 `new URL('..', import.meta.url).pathname`）：
 //    pathname 是百分号编码的，路径含空格或中文时指向不存在的位置（#591 修过 58 处）。改用 node:url 的 fileURLToPath。
-//    这条规则覆盖仓库内全部 JS / TS 源码，不只是脚本目录。
+// 两条规则都覆盖仓库内全部 JS / TS 源码：运行时入口（自托管的 server/index.mjs、数据库迁移）判断失败时同样什么都不做、以 0 退出。
 // 用语法树而不是正则：比较可能跨行、经中间变量，注释与字符串里的同样写法不算。
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -20,11 +20,9 @@ const PATHNAME_MESSAGE =
 const MAIN_MESSAGE =
   'import.meta.main 在 Node 22 中不存在（恒为 undefined），入口代码会静默不执行；改用 scripts/lib/is-main.mjs 的 isMain(import.meta.url)'
 
-// 检查范围：根 scripts 与各应用、各包的 scripts 目录。
-const SCOPE = /^(scripts|apps\/[^/]+\/scripts|packages\/[^/]+\/scripts)\/.*\.[cm]?[jt]s$/
 // is-main.mjs 是唯一允许比较的实现；本检查的测试以源码字符串形式列出各种手写写法。
 const EXEMPT = new Set(['scripts/lib/is-main.mjs', 'scripts/check-entry-guards.test.mjs'])
-// pathname 规则的范围：仓库内全部 JS / TS 源码（应用、包、插件、测试与配置）。
+// 检查范围：仓库内全部 JS / TS 源码（应用、包、插件、脚本、测试与配置）。
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const SKIPPED_DIRS = /(?:^|\/)(?:node_modules|dist|build|coverage|\.wrangler|\.output|\.turbo)\//
 
@@ -36,12 +34,12 @@ const COMPARISONS = new Set([
 ])
 const COMPARE_METHODS = new Set(['endsWith', 'startsWith', 'includes', 'localeCompare'])
 
-export function inScope(path) {
-  return SCOPE.test(path) && !path.includes('/node_modules/') && !EXEMPT.has(path)
+export function inPathnameScope(path) {
+  return SOURCE.test(path) && !SKIPPED_DIRS.test(path) && !/\.d\.[cm]?ts$/.test(path)
 }
 
-export function inPathnameScope(path) {
-  return SOURCE.test(path) && !SKIPPED_DIRS.test(path) && !path.endsWith('.d.ts')
+export function inScope(path) {
+  return inPathnameScope(path) && !EXEMPT.has(path)
 }
 
 const isImportMeta = (node) => ast.isMetaProperty(node) && node.name.text === 'meta'
