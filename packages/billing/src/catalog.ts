@@ -342,7 +342,7 @@ export async function syncCatalog(
   }
   if (switched)
     warn(
-      'Prices switched. Checkout always reads live prices. Once the public pricing cache is about 5 minutes old, the next visit triggers a background refresh. Reload the pricing page after the refresh to see the new prices. Open pages also refresh hourly. Only a new web build updates the initial snapshot.',
+      'Prices switched. Checkout always reads live prices. To show the new prices now, open the admin and save any plan once (no changes needed). Otherwise the public pricing page can keep the old prices for up to about 60 minutes. Open pages also refresh hourly. Only a new web build updates the initial snapshot.',
     )
   if (archiveFailures.length) throw new CatalogArchiveIncompleteError(archiveFailures.length)
   return synced
