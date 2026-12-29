@@ -451,7 +451,6 @@ async function start(
     messages,
     systemFor: () => 'You are a test agent.',
     abortSignal: options.abortSignal,
-    ...(options.active ? { active: options.active } : {}),
     ...(options.onSettled ? { onSettled: options.onSettled } : {}),
     ...(options.beforeStep ? { beforeStep: options.beforeStep } : {}),
     store,
@@ -1171,293 +1170,74 @@ describe.skipIf(!enabled)('文本备用模型（add-media-provider-fallback 6.3�
         from: primaryKey,
         to: fallbackKey,
         kind: 'provider_error',
+        provider: 'mock',
+        statusCode: 503,
+        durationMs: expect.any(Number),
       }),
     ])
     warn.mockRestore()
   })
 
-  const apiError = (statusCode?: number) =>
-    new APICallError({
-      message: 'SECRET-MESSAGE',
-      url: 'https://provider.example/v1/chat',
-      requestBodyValues: {},
-      responseBody: 'SECRET-BODY',
-      ...(statusCode === undefined ? { isRetryable: true } : { statusCode }),
-    })
-
-  /** 主模型按 steps 应答，给出 backup 时配置备用；记录请求顺序、失败日志与上报 */
-  async function failingTurn(
-    name: string,
-    steps: (call: number) => Part[] | Error,
-    backup?: () => Part[] | Error,
-    holdTtlMs?: number,
-  ) {
-    const owner = await member(name, 100)
-    const modelKey = await model()
-    const id = await conversation(owner, modelKey)
-    const order: string[] = []
-    const primary = scripted(name, (call) => {
-      order.push('主')
-      return steps(call)
-    })
-    const spare = scripted(`${name}-backup`, () => {
-      order.push('备')
-      return backup?.() ?? new Error('unused')
-    })
-    if (backup)
-      await db
-        .update(aiModel)
-        .set({ fallbacks: [{ modelKey: await model() }] })
-        .where(eq(aiModel.key, modelKey))
-    const lines: string[] = []
-    const captured: unknown[] = []
-    const spies = (['warn', 'error'] as const).map((level) =>
-      vi.spyOn(console, level).mockImplementation((line: unknown) => {
-        lines.push(String(line))
-      }),
-    )
-    try {
-      const { run } = await start(owner, id, [userMessage('hello')], {
-        deps: deps({
-          languageModel: (candidate) => (candidate.key === modelKey ? primary : spare).model,
-          captureError: (error) => captured.push(error),
-          ...(holdTtlMs === undefined ? {} : { holdTtlMs }),
-        }),
-      })
-      const text = await run.response.text()
-      const outcome = await run.done
-      const reported = captured.map((error) => `${error} ${(error as Error).stack}`)
-      expect([...lines, ...reported, text].join('')).not.toContain('SECRET')
-      return {
-        owner,
-        id,
-        outcome,
-        text,
-        captured,
-        order: order.join(' '),
-        failures: lines
-          .map((line) => JSON.parse(line) as Record<string, unknown>)
-          .filter((line) => line.event === 'agents.turn.model_failed'),
-      }
-    } finally {
-      for (const spy of spies) spy.mockRestore()
-    }
-  }
-
-  it.each([500, undefined])(
-    '请求本身失败（状态 %s）后立刻再试成功：一次预扣、一次结算',
-    async (status) => {
-      const r = await failingTurn(`retry-ok-${status}`, (call) =>
-        call === 1 ? apiError(status) : textStep('done'),
+  it.each([
+    [500, 'AI_PROVIDER_ERROR'],
+    [400, 'INTERNAL_ERROR'],
+  ])(
+    '模型返回 %i：只请求一次、免费次数内不收费；日志、上报与界面都不带原文',
+    async (statusCode, code) => {
+      const owner = await member(`failed-${statusCode}`, 100)
+      const id = await conversation(owner, await model())
+      const upstream = scripted(
+        'failed',
+        () =>
+          new APICallError({
+            message: 'SECRET-MESSAGE',
+            url: 'https://provider.example/v1/chat',
+            requestBodyValues: {},
+            responseBody: 'SECRET-BODY',
+            statusCode,
+          }),
       )
-      expect(r).toMatchObject({
-        order: '主 主',
-        outcome: {
-          status: 'completed',
-          credits: 2,
-          usage: { inputTokens: 100, outputTokens: 10, steps: 1 },
-        },
-        failures: [{ level: 'warn', provider: 'mock', retryable: true, retrying: true }],
-        captured: [],
-      })
-      expect(r.failures[0]?.statusCode).toBe(status)
-      expect(r.text).toContain('done')
-      expect(await turnRows(r.id)).toMatchObject([{ status: 'completed', credits_charged: 2 }])
-      expect(await holds(r.owner.workspaceId)).toMatchObject([
-        { status: 'captured', captured_amount: 2 },
-      ])
-      expect(await consumed(r.owner.workspaceId)).toBe(2)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const captured: Error[] = []
+      try {
+        const { run } = await start(owner, id, [userMessage('hello')], {
+          deps: deps({
+            languageModel: () => upstream.model,
+            captureError: (failure) => captured.push(failure as Error),
+          }),
+        })
+        const text = await run.response.text()
+        expect(await run.done).toMatchObject({ status: 'failed', credits: 0 })
+        expect(upstream.calls()).toBe(1)
+        expect(await holds(owner.workspaceId)).toMatchObject([{ status: 'released' }])
+        expect(text).toContain(code)
+        const [row] = await sql<{ error_code: string }[]>`
+        select error_code from ai_agent_turn where conversation_id = ${id}`
+        expect(row?.error_code).toBe(code)
+
+        const lines = error.mock.calls.map(([line]) => String(line))
+        expect(lines.map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
+          expect.objectContaining({
+            event: 'agents.turn.model_failed',
+            turnId: run.turn.turnId,
+            provider: 'mock',
+            errorCode: 'AI_APICallError',
+            statusCode,
+            retryable: statusCode === 500,
+            durationMs: expect.any(Number),
+          }),
+        ])
+        expect(captured.map((failure) => failure.message)).toEqual([
+          `Model call failed: AI_APICallError ${statusCode}`,
+        ])
+        expect(
+          [text, ...lines, ...captured.map((failure) => failure.stack)].join(''),
+        ).not.toContain('SECRET')
+      } finally {
+        error.mockRestore()
+      }
     },
   )
-
-  it('两次都 500：只请求两次、结算一次，界面与轮次记下服务商错误码，上报不带原文', async () => {
-    const r = await failingTurn('retry-fail', () => apiError(500))
-    expect(r).toMatchObject({
-      order: '主 主',
-      outcome: { status: 'failed', credits: 0 },
-      failures: [{ retrying: true }, { retrying: false }],
-      captured: [{ message: 'Model call failed: AI_APICallError 500' }],
-    })
-    expect(await holds(r.owner.workspaceId)).toMatchObject([{ status: 'released' }])
-    const [row] = await sql<{ error_code: string }[]>`
-      select error_code from ai_agent_turn where conversation_id = ${r.id}`
-    expect(row?.error_code).toBe('AI_PROVIDER_ERROR')
-    expect(r.text).toContain('AI_PROVIDER_ERROR')
-  })
-
-  it('4xx、流内错误、本地异常、工具步骤之后、离预扣到期太近：都不再试', async () => {
-    const failed = { outcome: { status: 'failed' }, failures: [{ retrying: false }] }
-    for (const status of [400, 401, 429])
-      expect(await failingTurn(`no-retry-${status}`, () => apiError(status))).toMatchObject({
-        ...failed,
-        order: '主',
-      })
-    const inStream = await failingTurn('no-retry-stream', () => [
-      { type: 'stream-start', warnings: [] },
-      { type: 'error', error: apiError(500) },
-    ])
-    expect(inStream).toMatchObject({ ...failed, order: '主' })
-    const local = await failingTurn('no-retry-local', () => new TypeError('not a function'))
-    expect(local).toMatchObject({ ...failed, order: '主' })
-    const afterTool = await failingTurn('no-retry-tool', (call) =>
-      call === 1 ? toolStep() : apiError(500),
-    )
-    expect(afterTool).toMatchObject({ ...failed, order: '主 主' })
-    const late = await failingTurn('no-retry-late', () => apiError(500), undefined, 59_000)
-    expect(late).toMatchObject({ ...failed, order: '主' })
-  })
-
-  it('备用链已请求过第二个候选：不整条重来', async () => {
-    const limited = await failingTurn(
-      'order-429',
-      () => apiError(429),
-      () => apiError(500),
-    )
-    expect(limited).toMatchObject({ order: '主 备', outcome: { status: 'failed' } })
-    const rescued = await failingTurn(
-      'order-500',
-      () => apiError(500),
-      () => textStep('done'),
-    )
-    expect(rescued).toMatchObject({ order: '主 备', outcome: { status: 'completed' } })
-  })
-
-  /** 首次请求一直挂着、不理会中止，放行后才返回 500 */
-  function pendingModel() {
-    const upstream = scripted('pending', () => apiError(500))
-    let calls = 0
-    let release!: () => void
-    const released = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let reached!: () => void
-    const requested = new Promise<void>((resolve) => {
-      reached = resolve
-    })
-    const base = upstream.model as Extract<LanguageModel, { specificationVersion: 'v4' }>
-    const pending: LanguageModel = {
-      ...base,
-      doStream: async (options: Parameters<typeof base.doStream>[0]) => {
-        calls += 1
-        reached()
-        await released
-        return base.doStream(options)
-      },
-    }
-    return { model: pending, calls: () => calls, release, requested }
-  }
-  const settleTicks = () => new Promise((resolve) => setTimeout(resolve, 50))
-
-  it('首次请求期间用户停止或取消响应体：不发第二次请求，不收费', async () => {
-    for (const how of ['stop', 'cancel', 'cancel-then-stop'] as const) {
-      const owner = await member(`during-${how}`, 100)
-      const id = await conversation(owner, await model())
-      const upstream = pendingModel()
-      const stop = new AbortController()
-      const { run } = await start(owner, id, [userMessage('hello')], {
-        abortSignal: stop.signal,
-        deps: deps({ languageModel: () => upstream.model }),
-      })
-      const reader = (run.response.body as ReadableStream<Uint8Array>).getReader()
-      const reading = (async () => {
-        while (!(await reader.read()).done);
-      })()
-      await upstream.requested
-      if (how === 'stop') stop.abort('stop')
-      else void reader.cancel()
-      if (how === 'cancel-then-stop') stop.abort('stop')
-      upstream.release()
-      await reading
-      expect(await run.done).toMatchObject({ status: 'stopped', credits: 0 })
-      await settleTicks()
-      expect(upstream.calls()).toBe(1)
-      expect(await consumed(owner.workspaceId)).toBe(0)
-      expect(await holds(owner.workspaceId)).toMatchObject([{ status: 'released' }])
-    }
-  })
-
-  it('首次请求期间被新消息取代：旧轮在新轮初始化完之前就停下，不发第二次请求', async () => {
-    const owner = await member('during-supersede', 100)
-    const id = await conversation(owner, await model())
-    const store = memoryStore()
-    const active = new Map<string, AbortController>()
-    const upstream = pendingModel()
-    const first = userMessage('first')
-    const a = await start(owner, id, [first], {
-      store,
-      active,
-      deps: deps({ languageModel: () => upstream.model }),
-    })
-    const readingA = a.run.response.text()
-    await upstream.requested
-    const b = await start(owner, id, [first, userMessage('second')], {
-      store,
-      active,
-      // 旧轮刚结算、新轮还没建好时让首次请求失败
-      onSettled: () => upstream.release(),
-      deps: deps({ model: () => scripted('next', () => textStep('done')).model }),
-    })
-    await readingA
-    expect((await a.run.done).status).toBe('stopped')
-    await b.run.response.text()
-    expect(await b.run.done).toMatchObject({ status: 'completed', credits: 2 })
-    expect(upstream.calls()).toBe(1)
-    // 旧轮按现行规则收在途请求的估算输入（最低 1 积分），没有因再试多收
-    expect((await turnRows(id)).map((row) => row.credits_charged)).toEqual([1, 2])
-  })
-
-  it('已有输出时只取消响应体：记为停止，不因此多收费；出错后的收尾取消仍记为失败', async () => {
-    const owner = await member('cancel-output', 100)
-    const id = await conversation(owner, await model())
-    const { run } = await start(owner, id, [userMessage('hello')], {
-      deps: deps({ model: () => createSpikeModel({ chunks: 200, chunkDelayMs: 20 }) }),
-    })
-    const reader = (run.response.body as ReadableStream<Uint8Array>).getReader()
-    const decoder = new TextDecoder()
-    for (let text = ''; !text.includes('text-delta'); )
-      text += decoder.decode((await reader.read()).value)
-    await reader.cancel()
-    expect(await run.done).toMatchObject({ status: 'stopped', credits: 0 })
-
-    // @cloudflare/ai-chat 收到 error 片段后会取消读取
-    const failedId = await conversation(owner, await model())
-    const { run: failed } = await start(owner, failedId, [userMessage('hello')], {
-      deps: deps({ languageModel: () => scripted('bad', () => apiError(400)).model }),
-    })
-    const failedReader = (failed.response.body as ReadableStream<Uint8Array>).getReader()
-    for (let text = ''; !text.includes('"error"'); )
-      text += decoder.decode((await failedReader.read()).value)
-    await failedReader.cancel()
-    expect((await failed.done).status).toBe('failed')
-  })
-
-  it('实例中断后恢复的轮次不再试', async () => {
-    const owner = await member('retry-recover', 100)
-    const id = await conversation(owner, await model())
-    const store = memoryStore()
-    const message = userMessage('hello')
-    const requestId = newId()
-    // 首次请求挂着时实例被驱逐：进程消失，来不及结算
-    const lost = pendingModel()
-    const first = await start(owner, id, [message], {
-      requestId,
-      store,
-      deps: deps({ languageModel: () => lost.model }),
-    })
-    void first.run.response.text().catch(() => {})
-    await lost.requested
-
-    const upstream = scripted('recover', () => apiError(500))
-    const { run } = await start(owner, id, [message], {
-      requestId,
-      store,
-      deps: deps({ languageModel: () => upstream.model }),
-    })
-    await run.response.text()
-    expect((await run.done).status).toBe('failed')
-    expect(run.turn.reused).toBe(true)
-    expect(upstream.calls()).toBe(1)
-  })
 })
 
 describe.skipIf(!enabled)('轮次行', () => {

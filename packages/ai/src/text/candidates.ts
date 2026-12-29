@@ -42,8 +42,6 @@ export interface TextCandidateChain {
   /** 最近一次调用实际使用的候选；尚未调用或全部失败时为 undefined */
   selected(): SelectedTextCandidate | undefined
   attempted(): TextCandidateAttempt | undefined
-  /** 至今实际请求过的不同候选数 */
-  attemptedCount(): number
   /**
    * 调用前确认至少有一个候选的服务商已配置（按顺序构造到第一个成功为止）；全部未配置时抛出主候选的
    * AI_PROVIDER_NOT_CONFIGURED，让调用方在预扣前拒绝，与接入备用前的行为一致。
@@ -112,7 +110,6 @@ export function createTextCandidateChain(options: TextCandidateChainOptions): Te
     return entry.model
   }
   let attempt: TextCandidateAttempt | undefined
-  const attemptedKeys = new Set<string>()
   const model = fallbackLanguageModel(
     options.candidates.map((candidate, index) => ({
       key: candidate.key,
@@ -120,7 +117,6 @@ export function createTextCandidateChain(options: TextCandidateChainOptions): Te
     })),
     {
       onAttempt: (key) => {
-        attemptedKeys.add(key)
         attempt = {
           modelKey: key,
           provider: options.candidates.find((item) => item.key === key)?.provider ?? 'unknown',
@@ -145,7 +141,6 @@ export function createTextCandidateChain(options: TextCandidateChainOptions): Te
   return {
     model,
     attempted: () => attempt,
-    attemptedCount: () => attemptedKeys.size,
     selected() {
       const index = options.candidates.findIndex((item) => item.key === model.selectedKey)
       const candidate = options.candidates[index]
