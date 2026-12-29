@@ -59,7 +59,7 @@
 | Cloudflare Web Analytics | 当前地址、`document.referrer`，没有脱敏设置（[字段说明](https://developers.cloudflare.com/speed/observatory/rum-beacon/)，2026-12-23 核对） | 不输出脚本，在这种地址打开的文档之后站内跳到哪里都不再加载。已输出过脚本的文档不刷新，由脚本标签前的守门代码（`features/analytics/head.ts` 的 `cloudflareGuardScript`）让脚本读不到配置，不启动、不上报，离开这种地址后也不恢复。预渲染页带着 `?token=` 打开时 HTML 里已有脚本，也由守门代码停住 |
 | Clarity（默认关闭） | 当前地址、`document.referrer`；自己监听地址变化，一变就重新采集 | 文档水合后到过这种地址就不再启动（水合前的例外见下）；已启动的当场停掉，不再采集、不积压待发记录，它自己安排的重启与晚到的脚本也不再运行；插入脚本前装好的出站闸把发往 `clarity.ms` 的上报全部丢弃（都在 `clarity-gate.ts`） |
 | PostHog（默认关闭） | SDK 自带当前地址 | 文档水合后到过这种地址就不再启动或停止采集（水合前的例外见下）；加载回调、同意状态事件与发送前都即时检查地址 |
-| Sentry（只在服务端） | 出错请求的地址 | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
+| Sentry（只在服务端） | 出错请求的地址与来源页地址（`Referer`） | web 与 jobs 共用 `packages/shared/src/log.ts` 的 `sentryBeforeSend`：两个地址都去掉查询参数，遮掉分享路径，以及文件分享 `/api/files/shared/…`、重置密码邮件链接 `/api/auth/reset-password/…` 里的令牌。自托管的 Node 事件不含请求地址 |
 
 普通页装了这些脚本后，站内进入公开页面里带令牌的地址（含只变查询参数、水合前后退）时只就地停止，不刷新页面，重置密码、登录、注册表单照常填写和提交。停下后站内再跳到哪里都不恢复，直到下一次整页打开（打开新地址或刷新）。已插入 Clarity 的页面站内进入应用区（`/app`、`/account`、`/admin`）时仍整页刷新，目标地址带令牌参数（如临时对话）也一样。
 

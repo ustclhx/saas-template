@@ -98,8 +98,6 @@ describe('直接打开页面时带上原地址', () => {
     '/app/u-1',
     '/app/u-1/usage',
     '/app/u-1/billing?tab=a&page=2',
-    '/app/u-1/chat/context?token=T',
-    '/app/u-1/billing-return?provider=stripe&providerRef=cs_1',
     '/app/u-1/studio?mode=image&prompt=%E7%8C%AB%20%26%20%23',
     '/account',
     '/account?error=INVALID_TOKEN',
@@ -126,11 +124,23 @@ describe('直接打开页面时带上原地址', () => {
     '/_serverFn/abc?payload=%2Fapp%2Fu-1',
     '/admin/users',
     '/pricing',
+    '/app/u-1/chat/context?token=T',
+    '/app/u-1/billing-return?provider=stripe&providerRef=cs_1',
+    '/app/u-1/billing-return?provider=paypal&token=T&PayerID=P',
+    '/app/u-1/billing-return?provider=paypal&subscription_id=I-1&ba_token=BA-1&token=T',
     '/app/%2f%2fevil.example',
     '/app/%5cevil.example',
     '/app/u-1%0a',
   ])('不能作为登录后去处的地址不带：%s', async (path) => {
     expect(hrefOf(await runWithSession('GET', missing(), path))).toBe(LOGIN_PATH)
+  })
+
+  it('编码后的登录页地址不超过 2000 字符才带', async () => {
+    const path = (length: number) => `/app/u-1?q=${'%E7'.repeat(300)}${'a'.repeat(length)}`
+    const base = `/login?redirect=${encodeURIComponent(path(0))}`.length
+    const longest = hrefOf(await runWithSession('GET', missing(), path(2000 - base)))
+    expect(longest).toHaveLength(2000)
+    expect(hrefOf(await runWithSession('GET', missing(), path(2001 - base)))).toBe(LOGIN_PATH)
   })
 
   it('提交（POST）不带', async () => {

@@ -69,6 +69,17 @@ function reportedUrl(url: string): string {
   return `${origin}${reportedPath(bare.slice(origin.length))}`
 }
 
+/** 错误上报里的请求头：来源页地址按请求地址的规则处理，其余交给 redact */
+function reportedHeaders(headers: unknown): unknown {
+  if (typeof headers !== 'object' || headers === null) return headers
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      name,
+      name.toLowerCase() === 'referer' && typeof value === 'string' ? reportedUrl(value) : value,
+    ]),
+  )
+}
+
 /**
  * Sentry 的 beforeSend：复用统一脱敏，只保留定位所需的身份 ID，不采集请求正文与面包屑。
  * 原始异常是数据库查询异常时，各层异常的消息换成固定错误类型与 SQLSTATE（safe-error.ts），不上报 SQL 参数。
@@ -103,7 +114,7 @@ export function sentryBeforeSend<T extends object>(
       ? {
           method: request.method,
           url: typeof request.url === 'string' ? reportedUrl(request.url) : undefined,
-          headers: request.headers,
+          headers: reportedHeaders(request.headers),
         }
       : undefined,
     tags: {

@@ -544,8 +544,9 @@ function MagicLinkSignIn({ siteKey }: { siteKey: string | null }) {
       const data = await run((headers) =>
         authClient().signIn.magicLink({
           email: value.email,
-          callbackURL: signInCallbackURL(),
-          // 登录库把它写进邮件链接的查询串、验证时又多解码一次，所以只带语言，不带去处与片段
+          // 登录库把回调地址写进邮件链接的查询串，验证时多解码一次（来源校验看的也是多解码后的值），这里先多编码一次 %
+          callbackURL: signInCallbackURL().replaceAll('%', '%25'),
+          // 失败去处同样会多解码一次，只带语言，不带去处与片段
           errorCallbackURL: loginHref(getLocale()),
           fetchOptions: { headers },
         }),

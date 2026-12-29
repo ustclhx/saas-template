@@ -15,7 +15,7 @@ import { safeAppDestination } from '../features/auth/auth-client.ts'
 import {
   BANNED_ERROR,
   loginHref,
-  loginReturnHref,
+  pageLoginHref,
   withCurrentPage,
 } from '../features/auth/login-href.ts'
 import { readRequestSession } from '../features/i18n/session.server.ts'
@@ -38,7 +38,7 @@ export const LOGIN_PATH = '/login'
 
 /**
  * 会话缺失（401）或封禁（403）转登录页；封禁只在提交（POST）时标出，供页面按钮留在原页提示（features/auth/session-end.ts）。
- * 直接打开页面时带上原地址，登录后回到原页（片段不会发到服务端，浏览器跳转时自己保留）。站内跳转时本请求是
+ * 直接打开页面时带上原地址，登录后回到原页（带令牌或过长的不带，见 pageLoginHref；片段不会发到服务端，浏览器跳转时自己保留）。站内跳转时本请求是
  * `/_serverFn/…`，不在登录后可回到的范围内，不带；由 withSession 的浏览器端按地址栏补上。
  */
 function throwLoginRedirectOnSessionError(error: unknown): void {
@@ -48,11 +48,13 @@ function throwLoginRedirectOnSessionError(error: unknown): void {
       throw redirect({
         href: error.status === 403 ? `${LOGIN_PATH}?error=${BANNED_ERROR}` : LOGIN_PATH,
       })
-    const { pathname, search } = new URL(url)
-    const destination = safeAppDestination(`${pathname}${search}`)
+    const page = new URL(url)
     const locale = getLocale()
     throw redirect({
-      href: destination === null ? loginHref(locale) : loginReturnHref(locale, destination),
+      href:
+        safeAppDestination(`${page.pathname}${page.search}`) === null
+          ? loginHref(locale)
+          : pageLoginHref(locale, page),
     })
   }
 }

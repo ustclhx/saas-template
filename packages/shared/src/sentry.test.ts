@@ -21,6 +21,21 @@ it('分享页、分享卡片与令牌在路径里的接口出错时，上报的�
   expect(reported('https://app.test/api/chat?token=secret')).toBe('https://app.test/api/chat')
 })
 
+it.each(['Referer', 'referer'])('上报的来源页地址（%s）与请求地址同样处理，其他头照旧', (name) => {
+  const headers = (referer: string) =>
+    sentryBeforeSend({
+      request: { url: 'https://app.test/', headers: { [name]: referer, accept: '*/*' } },
+    }).request.headers
+  expect(headers('https://app.test/login?redirect=%2Freset-password%3Ftoken%3DSECRET#x')).toEqual({
+    [name]: 'https://app.test/login',
+    accept: '*/*',
+  })
+  expect(headers('https://app.test/zh/s/sample/SECRET')).toEqual({
+    [name]: 'https://app.test/zh/s/:token',
+    accept: '*/*',
+  })
+})
+
 it('Sentry 事件脱敏且保留请求身份标签与源码堆栈', () => {
   const event = {
     tags: {},

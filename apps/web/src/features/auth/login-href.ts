@@ -1,3 +1,4 @@
+import { isTokenAddress } from '@saas/shared/route-path'
 import { isRedirect, redirect } from '@tanstack/react-router'
 import { getLocale, type Locale, localizeHref } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
@@ -18,10 +19,20 @@ export function loginReturnHref(locale: Locale, destination: string): string {
   return loginHref(locale, `/login?redirect=${encodeURIComponent(destination)}`)
 }
 
-/** 登录后回到地址栏当前页同一节的登录页地址。回跳目标不收片段，编进去整条会作废；片段留在末尾，登录后由 signInCallbackURL 接回 */
-export function currentPageLoginHref(locale: Locale): string {
-  const { pathname, search, hash } = window.location
-  return `${loginReturnHref(locale, `${pathname}${search}`)}${hash}`
+/** 登录页地址的长度上限：原地址编进去后更长，太长时响应头或下一跳请求会超过服务器限制 */
+const MAX_LOGIN_HREF = 2000
+
+/**
+ * 打开需要登录的页面时的登录页地址：登录后回到原地址。原地址带令牌（临时对话、支付回跳等，shared 的 isTokenAddress）
+ * 或编码后过长时不带，登录后去默认页：令牌不该再进登录页地址、邮件链接与日志。
+ */
+export function pageLoginHref(
+  locale: Locale,
+  { pathname, search, hash }: Pick<URL, 'pathname' | 'search' | 'hash'>,
+): string {
+  const login = loginReturnHref(locale, `${pathname}${search}`)
+  if (isTokenAddress(pathname, search) || login.length > MAX_LOGIN_HREF) return loginHref(locale)
+  return `${login}${hash}`
 }
 
 /** 会话中间件转登录页的跳转：目标是登录页 */
@@ -38,7 +49,7 @@ export function withCurrentPage(error: unknown): unknown {
   if (typeof window === 'undefined' || !isRedirect(error) || !isLoginRedirect(error)) return error
   if (new URL(error.options.href ?? '', 'http://x').searchParams.has('error')) return error
   return redirect({
-    href: currentPageLoginHref(getLocale()),
+    href: pageLoginHref(getLocale(), window.location),
     reloadDocument: true,
     replace: true,
   })

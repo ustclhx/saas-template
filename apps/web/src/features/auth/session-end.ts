@@ -3,17 +3,11 @@ import { isRedirect } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
 import { getLocale, type Locale } from '../../paraglide/runtime.js'
 import { requestedDestination, signInCallbackURL, signInDestination } from './auth-client.ts'
-import {
-  BANNED_ERROR,
-  currentPageLoginHref,
-  isLoginRedirect,
-  loginHref,
-  loginReturnHref,
-} from './login-href.ts'
+import { BANNED_ERROR, isLoginRedirect, loginHref, loginReturnHref } from './login-href.ts'
 
 /**
  * 第三方登录失败后回到的登录页：保留当前语言、合格的回跳目标与片段，重试成功后仍回到原处。
- * 不合格的目标不带。Better Auth 把 `error` 加在查询串里，片段留在末尾，与 currentPageLoginHref 的写法相同。
+ * 不合格的目标不带。Better Auth 把 `error` 加在查询串里，片段留在末尾，与 redirectToLogin 的写法相同。
  * 魔法链接不用它：失败去处会写进邮件，只带语言（loginHref）。
  */
 export function signInErrorURL(): string {
@@ -26,7 +20,9 @@ export function signInErrorURL(): string {
 
 /** 会话失效时按本页语言整页转到登录页（登录后回到本页同一节），返回跳转前显示的提示 */
 export function redirectToLogin(locale: Locale): string {
-  window.location.assign(currentPageLoginHref(locale))
+  // 回跳地址不收片段，编进去整条会作废；片段留在登录页地址末尾，登录后由 signInCallbackURL 接回
+  const { pathname, search, hash } = window.location
+  window.location.assign(`${loginReturnHref(locale, `${pathname}${search}`)}${hash}`)
   return m.account_errors_session_required({}, { locale })
 }
 

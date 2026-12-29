@@ -69,9 +69,7 @@ test('未登录打开各级页面都带上原地址，后台照旧 404', async (
     '/account',
     '/account?error=INVALID_TOKEN',
     ...(templateConfig.credits.enabled ? ['/app/no-session/usage'] : []),
-    ...(templateConfig.billing.enabled
-      ? ['/app/no-session/billing', '/app/no-session/billing-return?provider=paypal&token=T']
-      : []),
+    ...(templateConfig.billing.enabled ? ['/app/no-session/billing'] : []),
   ]
   for (const path of paths) {
     const response = await request.get(path, { maxRedirects: 0 })
@@ -81,7 +79,14 @@ test('未登录打开各级页面都带上原地址，后台照旧 404', async (
       loginFor(path),
     ])
   }
-  for (const path of ['/app/%2f%2fevil.example', '/app/%5cevil.example']) {
+  for (const path of [
+    '/app/%2f%2fevil.example',
+    '/app/%5cevil.example',
+    // 带令牌或过长的原地址不进登录页地址
+    '/app/no-session/chat/context?token=T',
+    '/app/no-session/billing-return?provider=paypal&token=T',
+    `/app/no-session?q=${'a'.repeat(2000)}`,
+  ]) {
     const response = await request.get(path, { maxRedirects: 0 })
     expect(response.headers().location ?? '').not.toContain('redirect=')
   }
@@ -182,7 +187,7 @@ test('魔法链接登录后回到原页', async ({ page }) => {
   test.skip(!templateConfig.auth.magicLink, 'auth.magicLink 已关闭')
   test.slow()
   const { email, home } = await newAccount(page)
-  const target = `${home}/settings?from=mail#members`
+  const target = `${home}/settings?from=mail&q=a%20b%26c%23d#members`
   await openSignedOut(page, target)
   await page.getByRole('button', { name: message('auth_sign_in_with_magic_link') }).click()
   await page.getByLabel(message('auth_email'), { exact: true }).fill(email)

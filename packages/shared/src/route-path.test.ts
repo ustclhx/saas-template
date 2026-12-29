@@ -19,6 +19,8 @@ it.each([
   ['/zh/reset-password', '?lang=zh&%74oken=T'],
   ['/app/acme/chat/context', '?token=T'],
   ['/app/acme/billing-return', '?provider=stripe&providerRef=cs_test_1'],
+  ['/app/acme/billing-return', '?provider=paypal&token=T&PayerID=P'],
+  ['/app/acme/billing-return', '?provider=paypal&subscription_id=I-1&ba_token=BA-1&token=T'],
   ['/zh/accept-invitation', '?from=mail&id=1'],
   // 登录、注册的回跳地址里套着的令牌、邀请与分享地址
   ['/login', '?redirect=%2Faccept-invitation%3Fid%3D1'],
