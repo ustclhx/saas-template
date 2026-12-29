@@ -6,7 +6,7 @@ import { pricingCache } from './pricing-cache.server.ts'
 import type { ProjectPricingData } from './pricing-catalog.project.ts'
 import { serverPricingSnapshot } from './pricing-snapshot.server.ts'
 
-type PricingRuntime = Pick<WebRuntime, 'db' | 'config' | 'cache' | 'background'>
+type PricingRuntime = Pick<WebRuntime, 'db' | 'config' | 'cache' | 'background' | 'purchaseClosed'>
 
 /**
  * 只有公开目录可跨请求复用，支付可用性始终按当前请求计算。
@@ -34,6 +34,8 @@ export async function readMarketingPricing(
   return {
     ...catalog,
     providers,
+    // 只在应用打不开时下发：报价照常显示，去应用的付费入口换成不可点的按钮
+    ...(runtime.purchaseClosed && { purchaseClosed: true as const }),
     prices: catalog.prices.map((price) => ({
       ...price,
       available: price.available && providers.some((p) => p.id === price.provider && p.available),

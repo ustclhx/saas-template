@@ -142,6 +142,7 @@ function PricingPage() {
           <PricingGroups
             groups={groups}
             paymentsAvailable={catalog.providers.some((provider) => provider.available)}
+            purchaseClosed={'purchaseClosed' in catalog && catalog.purchaseClosed}
           />
         </>
       ) : status === 'unavailable' ? (

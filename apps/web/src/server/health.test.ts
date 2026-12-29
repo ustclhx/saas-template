@@ -45,7 +45,7 @@ it.each([200, 503])('%s 响应带上 Cloudflare Worker 版本 ID，只此一项�
 
 it.each([200, 503])('%s 响应带上定价页地址，没有定价页时是空数组', async (status) => {
   if (status === 503) vi.mocked(pingDatabase).mockRejectedValue(new Error('unavailable'))
-  for (const pricingPages of [['/pricing', '/zh/pricing'], []]) {
+  for (const pricingPages of [[{ path: '/zh/pricing', lang: 'zh' }], []]) {
     const response = await healthResponse({
       database: () => ({}) as Database,
       version: 'build-sha',

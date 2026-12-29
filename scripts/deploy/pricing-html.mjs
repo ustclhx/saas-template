@@ -2,23 +2,70 @@
  * 判断一份定价页 HTML 里看不看得到价格（openspec marketing-site「公开定价页」），不联网、不引用别的文件：
  * check-pricing-html.mjs 直接引用；自托管的服务器上没有 Node，发布命令把本文件的内容交给 web 容器运行
  * （deploy/selfhost/health.py，随发布包一起带上），两种部署用的是同一份规则。
+ *
+ * 边界：只核对本模板自己渲染的定价页，不解析样式表、不执行脚本，也不判断金额摆得对不对。
+ * 用样式类藏起来的文字、同一块里不相干的行内文字凑成的金额都认不出来；页面长什么样由构建产物用例与浏览器用例负责。
  */
 
-const attribute = (tag, name) =>
-  new RegExp(`\\s${name}\\s*=\\s*["']?([^"'\\s>]*)`, 'i').exec(tag)?.[1]
+const TAG = /<(\/?)([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi
 
-const tags = (html, name) => html.match(new RegExp(`<${name}\\b[^>]*>`, 'gi')) ?? []
+/** 开始标签里的属性；没有值的属性为空串 */
+const attributes = (source) =>
+  new Map(
+    [...source.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g)].map(
+      ([, name, double, single, bare]) => [name.toLowerCase(), double ?? single ?? bare ?? ''],
+    ),
+  )
 
-/** 去掉脚本、样式与注释后的页面文字；标签处断开成行，相邻元素里的数字不会连成一个 */
-export const visibleText = (html) =>
-  html
+/** 文档里全部同名开始标签的属性 */
+const tags = (html, name) =>
+  [...html.matchAll(TAG)]
+    .filter(([, close, tag]) => !close && tag.toLowerCase() === name)
+    .map(([, , , source]) => attributes(source))
+
+const hidden = (found) =>
+  found.has('hidden') ||
+  found.get('aria-hidden') === 'true' ||
+  /(?:^|;)\s*display\s*:\s*none\b/i.test(found.get('style') ?? '')
+
+const VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i
+/** 行内元素：里面的文字与前后同属一块；其他元素都另起一块 */
+const INLINE =
+  /^(?:a|abbr|b|bdi|bdo|code|data|del|em|font|i|ins|mark|s|small|span|strong|sub|sup|time|u|wbr)$/i
+/** 块与块的分隔：不是空白，一笔金额不会跨过它拼起来 */
+const BLOCK = '\u0001'
+
+/**
+ * 页面上看得见的文字：去掉脚本、样式、注释与隐藏的节点。行内标签处换行，相邻元素里的数字不会连成一个；
+ * 其他标签处用 BLOCK 断开。
+ */
+function visibleText(html) {
+  const source = html
     .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n')
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<[^>]*>/g, '\n')
+  let text = ''
+  let end = 0
+  /** 正在跳过的隐藏元素与同名嵌套层数 */
+  let skipped
+  for (const match of source.matchAll(TAG)) {
+    const [whole, close, name, rest] = match
+    if (!skipped) text += source.slice(end, match.index) + (INLINE.test(name) ? '\n' : BLOCK)
+    end = match.index + whole.length
+    if (VOID.test(name)) continue
+    if (skipped) {
+      if (name.toLowerCase() !== skipped.name) continue
+      skipped.depth += close ? -1 : 1
+      if (skipped.depth === 0) skipped = undefined
+    } else if (!close && !(name === 'svg' && rest.endsWith('/')) && hidden(attributes(rest)))
+      skipped = { name: name.toLowerCase(), depth: 1 }
+  }
+  if (!skipped) text += source.slice(end)
+  return text
     .replace(/&(?:nbsp|#160|#xa0);/gi, ' ')
     .replace(/&(?:quot|#34|#x22);/gi, '"')
     .replace(/&(?:apos|#39|#x27);/gi, "'")
     .replace(/&amp;/gi, '&')
+}
 
 /** 结构化数据里的报价，按商品分组 */
 function products(html) {
@@ -113,9 +160,8 @@ function amountPattern({ price, currency }, lang) {
   return new RegExp([...patterns].join('|'), 'g')
 }
 
-/** 每笔报价都要连同币种出现在页面文字里；金额相同的几笔，页面上也要出现几次 */
-function missingOffers(html) {
-  const lang = attribute(tags(html, 'html')[0] ?? '', 'lang') || 'en'
+/** 每笔报价都要连同币种出现在同一块看得见的文字里；金额相同的几笔，页面上也要出现几次 */
+function missingOffers(html, lang) {
   const text = normalize(visibleText(html))
   const wanted = new Map()
   for (const offer of products(html).flat()) {
@@ -132,19 +178,26 @@ function missingOffers(html) {
 }
 
 /**
- * 一份定价页 HTML：`empty` 正式目录里还没有带价格的公开套餐；`problem` 看不到价格的原因；两者都没有就是通过。
+ * 一份定价页 HTML，`lang` 是这个入口应有的语言：`empty` 正式目录里还没有带价格的公开套餐；
+ * `problem` 看不到价格的原因；两者都没有就是通过。
  */
-export function inspectPricingHtml(html) {
-  const area = tags(html, 'section').find((tag) => attribute(tag, 'data-pricing-state'))
+export function inspectPricingHtml(html, lang) {
+  const actual = tags(html, 'html')[0]?.get('lang') ?? ''
+  if (actual.toLowerCase() !== lang.toLowerCase())
+    return { problem: `页面语言是 ${actual || '空的'}，这个入口应该是 ${lang}` }
+  const area = tags(html, 'section').find((found) => found.has('data-pricing-state'))
   if (!area) return { problem: '页面里没有套餐区' }
-  if (attribute(area, 'data-pricing-state') !== 'ready')
+  if (area.get('data-pricing-state') !== 'ready')
     return { problem: '一直读不到正式目录，页面停在加载态' }
-  const plans = Number(attribute(area, 'data-pricing-plans'))
-  if (plans === 0) return { empty: true }
+  const plans = Number(area.get('data-pricing-plans'))
   const offered = products(html).length
+  if (plans === 0)
+    return offered === 0
+      ? { empty: true }
+      : { problem: `页面标明没有带价格的公开套餐，结构化数据里却有 ${offered} 个的报价` }
   if (offered === 0) return { problem: '有带价格的公开套餐，但结构化数据里没有报价' }
   if (offered < plans)
     return { problem: `有 ${plans} 个带价格的公开套餐，结构化数据里只有 ${offered} 个的报价` }
-  const missing = missingOffers(html)
+  const missing = missingOffers(html, lang)
   return missing.length > 0 ? { problem: `页面文字里看不到这些报价：${missing.join('、')}` } : {}
 }

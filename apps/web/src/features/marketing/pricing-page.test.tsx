@@ -1,3 +1,5 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render as mount } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { examplePricingCatalog } from '../../../scripts/pricing-snapshot.ts'
@@ -16,6 +18,10 @@ import {
 import { PricingGroups, PricingHero } from './pricing-page.tsx'
 import { formatPrice, Pricing } from './sections/pricing.tsx'
 
+// 首页水合后的重读：保持首屏传入的套餐
+vi.mock('./pricing.functions.ts', () => ({
+  getMarketingPricing: async () => ({ snapshot: true }),
+}))
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string }) => (
     <a href={to} {...props}>
@@ -25,7 +31,10 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 beforeEach(() => overwriteGetLocale(() => baseLocale))
-afterEach(() => overwriteGetLocale(() => baseLocale))
+afterEach(() => {
+  cleanup()
+  overwriteGetLocale(() => baseLocale)
+})
 
 const plans = marketingPlans(examplePricingCatalog())
 const subscriptions = plans.filter((plan) => plan.type === 'subscription')
@@ -153,6 +162,20 @@ describe('定价页订阅与积分包并列（add-ui-design-system 8.7）', () =
       expect(home).toContain(`${amount} ${m.marketing_pricing_per_year()}`)
     },
   )
+
+  it('首页切到年付时，只有月价的订阅不显示月价', () => {
+    const pro = subscriptions.find((plan) => plan.key === 'pro')
+    if (!pro) throw new Error('示例目录缺少 Pro')
+    const monthlyOnly: PricingPlan = {
+      ...pro,
+      key: 'monthly-only',
+      prices: [{ interval: 'month', amount: 900, currency: 'USD' }],
+    }
+    const { container, getByRole } = mount(<Pricing plans={[pro, monthlyOnly]} />)
+    expect(container.textContent).toContain('$9 ')
+    fireEvent.click(getByRole('button', { name: m.marketing_pricing_per_year() }))
+    expect(container.textContent).not.toContain('$9 ')
+  })
 
   it('年付节省比例各套餐不同时显示「最高省」，积分包有效期来自套餐数据', () => {
     expect(yearlySavings(subscriptions)).toEqual({ max: 17, uniform: true })

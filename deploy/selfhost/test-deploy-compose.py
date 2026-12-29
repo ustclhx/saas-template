@@ -47,7 +47,7 @@ if (role === 'web' || role === 'jobs') {
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify({status: 'ok', version: role === 'web' && process.env.FIXTURE_OLD_SHA || version,
       db: {status: 'up'}, cache: {status: 'up'}, queue: {status: 'up'}, scheduler: {status: 'up'},
-      jobs: {lastCronAt: new Date().toISOString()}, pricing: {pages: ['/pricing']}, fixture: true}))
+      jobs: {lastCronAt: new Date().toISOString()}, pricing: {pages: [{path: '/pricing', lang: 'en'}]}, fixture: true}))
   }).listen(role === 'web' ? 3000 : 3001, '0.0.0.0')
 } else if (role === 'caddy') {
   server = http.createServer((request, response) => {

@@ -169,11 +169,15 @@ describe('静态内容', () => {
       version: string
       front: { version: string }
       db: { status: string }
-      pricing: { pages: string[] }
+      pricing: { pages: { path: string; lang: string }[] }
     }
     expect(health.front.version).toBe(health.version)
     expect(health.db.status).toBe('up')
-    expect(health.pricing.pages).toEqual(templateConfig.billing.enabled ? pricingPages : [])
+    expect(health.pricing.pages).toEqual(
+      templateConfig.billing.enabled
+        ? locales.map((lang, index) => ({ path: pricingPages[index], lang }))
+        : [],
+    )
     expect(response.headers.get('x-front-commit')).toBe(health.version)
   })
 })
@@ -184,6 +188,12 @@ const locales = templateConfig.i18n.enabled
 const pricingPages = locales.map((locale) =>
   locale === templateConfig.i18n.defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
 )
+const langOf = (page: string) => locales[pricingPages.indexOf(page)] ?? ''
+/** 套餐区里去应用付款的链接 */
+const paidLinks = (html: string) => {
+  const area = html.slice(html.indexOf('data-pricing-state'), html.indexOf('id="pricing-faq"'))
+  return area.match(/<a\b[^>]*href="[^"]*\/app"/g)?.length ?? 0
+}
 describe('定价页', () => {
   const pages = pricingPages
 
@@ -198,7 +208,8 @@ describe('定价页', () => {
     const html = await response.text()
     expect(response.status).toBe(200)
     expect(offerPrices(html).sort()).toEqual(publicAmounts)
-    expect(inspectPricingHtml(html)).toEqual({})
+    expect(inspectPricingHtml(html, langOf(page))).toEqual({})
+    expect(paidLinks(html)).toBe(3)
   })
 
   it.skipIf(!templateConfig.billing.enabled)(
@@ -242,13 +253,15 @@ describe('定价页', () => {
   )
 
   it.skipIf(!templateConfig.billing.enabled).each(pages)(
-    '缺少邮件队列时 %s 仍显示价格，不缓存',
+    '缺少邮件队列时 %s 仍显示价格、关闭购买入口，不缓存',
     async (page) => {
       const response = await fetch(context.noQueue + page)
       const html = await response.text()
       expect([response.status, response.headers.get('cache-control')]).toEqual([200, 'no-store'])
       expect(offerPrices(html).sort()).toEqual(publicAmounts)
-      expect(inspectPricingHtml(html)).toEqual({})
+      expect(inspectPricingHtml(html, langOf(page))).toEqual({})
+      // 应用此时打不开：价格在，去应用付款的链接没有
+      expect(paidLinks(html)).toBe(0)
     },
   )
 

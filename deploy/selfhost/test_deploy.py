@@ -109,7 +109,7 @@ class HealthTest(unittest.TestCase):
 
 
 def pricing_health(sha=A, pages=('/pricing', '/zh/pricing'), status=200):
-    return status, json.dumps({'version': sha, 'pricing': {'pages': list(pages)}}).encode()
+    return status, json.dumps({'version': sha, 'pricing': {'pages': [{'path': page, 'lang': 'zh' if page.startswith('/zh/') else 'en'} for page in pages]}}).encode()
 
 
 class PricingTest(unittest.TestCase):
@@ -117,6 +117,7 @@ class PricingTest(unittest.TestCase):
 
     def check(self, pages):
         visits, lines = [], []
+        languages = self.languages = []
 
         def fetch(url, _timeout, _env, _limit):
             path = url.removeprefix('https://site.example')
@@ -125,7 +126,11 @@ class PricingTest(unittest.TestCase):
             step = steps.pop(0) if len(steps) > 1 else steps[0]
             return (200, json.dumps(step).encode()) if isinstance(step, dict) else step
 
-        problems = health.check_pricing('https://site.example', A, json.loads, attempts=3, interval=0,
+        def inspect(html, lang):
+            languages.append(lang)
+            return json.loads(html)
+
+        problems = health.check_pricing('https://site.example', A, inspect, attempts=3, interval=0,
                                         fetch=fetch, write=lines.append)
         return problems, visits, [json.loads(line) for line in lines]
 
@@ -133,6 +138,7 @@ class PricingTest(unittest.TestCase):
         problems, visits, events = self.check({'/api/health': [pricing_health()], '/zh/pricing': [{}],
                                                '/pricing': [None, {}]})
         self.assertEqual((problems, visits), ([], ['/api/health', '/pricing', '/pricing', '/zh/pricing', '/api/health']))
+        self.assertEqual(self.languages, ['en', 'zh'])
         self.assertEqual(events, [{'event': 'selfhost.pricing.ready'}])
 
     def test_any_locale_without_prices_fails_including_missing_and_empty_ones(self):
@@ -171,10 +177,11 @@ class PricingTest(unittest.TestCase):
             offer = '<script type="application/ld+json">{"@type":"Offer","price":"19.00","priceCurrency":"USD"}</script>'
             page = '<html lang="en"><section data-pricing-state="ready" data-pricing-plans="1">%s</section>' + offer
             with patch.object(deploy, 'run', run):
-                self.assertEqual(compose.inspect_pricing((page % '$19').encode()), {})
-                self.assertIn('USD 19.00', compose.inspect_pricing((page % '19').encode())['problem'])
+                self.assertEqual(compose.inspect_pricing((page % '$19').encode(), 'en'), {})
+                self.assertIn('USD 19.00', compose.inspect_pricing((page % '19').encode(), 'en')['problem'])
+                self.assertIn('页面语言', compose.inspect_pricing((page % '$19').encode(), 'zh')['problem'])
             with patch.object(deploy, 'run', side_effect=deploy.DeploymentError('withheld')):
-                self.assertIn('problem', compose.inspect_pricing(b''))
+                self.assertIn('problem', compose.inspect_pricing(b'', 'en'))
 
 
 class ComposeTest(unittest.TestCase):

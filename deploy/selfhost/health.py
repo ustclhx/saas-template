@@ -69,7 +69,7 @@ def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print
             try:
                 results[name] = probe(min(8, remaining))
                 versions[name] = observed_sha(results[name].get('body', {}).get('version'))
-            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
                 results[name] = {}
                 versions[name] = None
         if all(ready(results.get(name, {}), sha) for name in ['web', 'jobs']):
@@ -90,7 +90,7 @@ WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
 def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fetch=curl, write=print):
     """不执行脚本，各语言定价页都要看得到价格；返回问题清单，空清单表示通过或已写明跳过。
 
-    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION。`inspect` 接收 HTML，
+    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION。`inspect` 接收 HTML 与该入口的语言，
     返回 {}（通过）、{'empty': True} 或 {'problem': 原因}。"""
     left = attempts
 
@@ -99,7 +99,7 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
         while True:
             try:
                 result = visit()
-            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
                 result = {'problem': '打不开'}
             left -= 1
             if 'problem' not in result or left <= 0:
@@ -114,17 +114,19 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
         if body.get('version') != sha:
             return {'wrong': True}
         pages = body.get('pricing', {}).get('pages')
-        if not isinstance(pages, list) or not all(re.fullmatch(r'/[A-Za-z0-9/-]*', page) for page in pages):
+        if not isinstance(pages, list) or not all(
+                re.fullmatch(r'/[A-Za-z0-9/-]*', page['path']) and re.fullmatch(r'[A-Za-z0-9-]+', page['lang'])
+                for page in pages):
             return {'problem': '没有列出定价页地址'}
         return {'pages': pages}
 
-    def page(path):
+    def page(path, lang):
         response = fetch(base_url + path, 20, env, 4 * 1024 * 1024)
         if response is None:
             return {'problem': '打不开'}
         if response[0] != 200:
             return {'problem': f'返回 {response[0]}'}
-        return inspect(response[1])
+        return inspect(response[1], lang)
 
     start = settle(health)
     if 'wrong' in start:
@@ -132,9 +134,9 @@ def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fe
     if 'problem' in start:
         return ['/api/health：' + start['problem']]
     results = {}
-    for path in start['pages']:
+    for entry in start['pages']:
         left = max(left, 1)
-        results[path] = settle(lambda path=path: page(path))
+        results[entry['path']] = settle(lambda entry=entry: page(entry['path'], entry['lang']))
     left = max(left, 3)
     end = settle(health)
     if 'wrong' in end:

@@ -9,6 +9,7 @@ import { inspectPricingHtml } from './pricing-html.mjs'
  * 用法：node scripts/deploy/check-pricing-html.mjs <站点地址> <目标提交>。只读，可以随时单独运行。
  * 开始和结束各读一次健康接口：线上不是目标提交时，页面上的价格证明不了这次发布，直接判失败。
  * 要查哪些语言入口也由健康接口给出；它明确说没有定价页（计费关闭）才跳过，页面 404 一律算失败。
+ * 每个入口最后打开的页面必须仍是它自己的语言；判断价格的规则与边界见 pricing-html.mjs。
  * 预发与生产流程在全部程序发布、健康检查与冒烟之后，用单独的任务运行它；自托管的同一检查在 deploy/selfhost/health.py。
  */
 
@@ -19,8 +20,11 @@ const MAX_REDIRECTS = 3
 export const WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
 
 /** 只跟随同一站点内的跳转：跳到别的站点，看到的就不是刚发布的程序 */
-async function request(fetchImpl, address) {
-  let url = address
+async function request(fetchImpl, baseUrl, path) {
+  const { origin } = new URL(baseUrl)
+  let url = new URL(path, baseUrl)
+  // 地址来自健康接口：解析之后再核对，`//别的站点/…` 也拦得住
+  if (url.origin !== origin) return { problem: '地址不在这个站点上' }
   for (let hops = 0; ; hops += 1) {
     const response = await fetchImpl(url, {
       redirect: 'manual',
@@ -29,13 +33,24 @@ async function request(fetchImpl, address) {
     const location = [301, 302, 303, 307, 308].includes(response.status)
       ? response.headers.get('location')
       : null
-    if (!location) return { status: response.status, body: await response.text() }
+    if (!location)
+      return { status: response.status, body: await response.text(), path: url.pathname }
     await response.body?.cancel()
     const next = new URL(location, url)
-    if (next.origin !== url.origin) return { problem: '跳转到了别的站点' }
+    if (next.origin !== origin) return { problem: '跳转到了别的站点' }
     if (hops >= MAX_REDIRECTS) return { problem: '跳转次数过多' }
     url = next
   }
+}
+
+/** 最终路径是否仍属于这个入口：语言前缀按各入口地址里最长匹配的那个算，默认语言没有前缀 */
+function sameEntry(final, path, entries) {
+  const prefix = (entry) => `${entry.toLowerCase().replace(/\/[^/]*\/?$/, '')}/`
+  const owners = entries
+    .map((entry) => prefix(entry.path))
+    .filter((start) => `${final.toLowerCase()}/`.startsWith(start))
+    .sort((a, b) => b.length - a.length)
+  return owners[0] === prefix(path)
 }
 
 /** 返回 `{ skipped }`（跳过的原因）、`{ wrongVersion: true }` 或 `{ pages, problems }` */
@@ -63,7 +78,7 @@ export async function checkPricingHtml({
   }
   /** 健康接口报告的版本与定价页地址；数据库不可达时它返回 503，版本照样在 */
   const health = async () => {
-    const { body, status, problem } = await request(fetchImpl, new URL('/api/health', baseUrl))
+    const { body, status, problem } = await request(fetchImpl, baseUrl, '/api/health')
     if (problem) return { problem }
     let report
     try {
@@ -76,22 +91,26 @@ export async function checkPricingHtml({
       report?.version === sha && (!('front' in report) || report.front?.version === sha)
     if (!current) return { wrongVersion: true }
     const pages = report.pricing?.pages
-    const valid = Array.isArray(pages) && pages.every((page) => /^\/[a-z\d/-]*$/i.test(page))
+    const valid =
+      Array.isArray(pages) &&
+      pages.every(({ path, lang }) => /^\/[a-z\d/-]*$/i.test(path) && /^[a-z\d-]+$/i.test(lang))
     return valid ? { pages } : { problem: '没有列出定价页地址' }
   }
-  const page = async (path) => {
-    const { body, status, problem } = await request(fetchImpl, new URL(path, baseUrl))
+  const page = async ({ path, lang }, entries) => {
+    const { body, status, problem, path: final } = await request(fetchImpl, baseUrl, path)
     if (problem) return { problem }
-    return status === 200 ? inspectPricingHtml(body) : { problem: `返回 ${status}` }
+    if (status !== 200) return { problem: `返回 ${status}` }
+    if (!sameEntry(final, path, entries)) return { problem: `跳转到了别的语言的页面 ${final}` }
+    return inspectPricingHtml(body, lang)
   }
 
   const start = await settle(health)
   if (start.wrongVersion) return start
   if (start.problem) return { pages: [], problems: [`/api/health：${start.problem}`] }
   const results = []
-  for (const path of start.pages) {
+  for (const entry of start.pages) {
     left = Math.max(left, 1)
-    results.push({ path, ...(await settle(() => page(path))) })
+    results.push({ path: entry.path, ...(await settle(() => page(entry, start.pages))) })
   }
   left = Math.max(left, 3)
   const end = await settle(health)
@@ -111,7 +130,7 @@ export async function checkPricingHtml({
   // 各语言出自同一份目录：有的有价、有的是空的，就是有的入口没更新
   if (empty.length < results.length)
     problems.push(...empty.map(({ path }) => `${path}：目录是空的，别的语言有价格`))
-  return { pages: start.pages, problems }
+  return { pages: start.pages.map(({ path }) => path), problems }
 }
 
 /** 失败时告诉发布的人：现在是什么状态、差什么、怎么查、怎么只重跑这一步 */

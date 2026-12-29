@@ -281,6 +281,7 @@ describe('主 Worker 环境校验失败', () => {
       start.mockImplementation(async () => {
         const runtime = getWebRuntime()
         seen.push(runtime.config)
+        expect(runtime.purchaseClosed).toBe(true)
         // 缺数据库时在读目录的地方才出错，由定价页按读库失败处理
         if (binding === 'HYPERDRIVE') expect(() => runtime.db).toThrow()
         else expect(runtime.db).toBe(SECRET)

@@ -28,7 +28,7 @@ const unavailable = (): never => {
 
 /**
  * 只装配取目录所需的部分：数据库、共享缓存、后台任务与公开的站点设置，各自缺了也不抛到页面外
- * （目录读取失败即加载态）。支付密钥一律不带，购买入口关闭；认证、限流、队列等都不可用。
+ * （目录读取失败即加载态）。支付密钥一律不带，购买入口关闭（`purchaseClosed`，应用此时打不开）；认证、限流、队列等都不可用。
  */
 export function createPricingRuntime(
   env: Partial<Cloudflare.Env>,
@@ -60,6 +60,7 @@ export function createPricingRuntime(
     background: createCloudflareBackgroundTasks(ctx),
     requestMeta,
     front,
+    purchaseClosed: true,
     rateLimiter: { limit: async () => unavailable() },
     emailQueue: { available: false },
     eventsQueue: { available: false },

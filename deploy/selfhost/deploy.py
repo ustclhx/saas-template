@@ -147,11 +147,11 @@ class Compose:
         except DeploymentError:
             return {}
 
-    def inspect_pricing(self, page):
+    def inspect_pricing(self, page, lang):
         # 服务器上没有 Node：规则取自本次发布包，HTML 走管道，在 web 容器里判断；不联网。
         script = (self.bundle / PRICING_RULES).read_text() + (
             "\nimport { readFileSync } from 'node:fs'\n"
-            "console.log(JSON.stringify(inspectPricingHtml(readFileSync(0, 'utf8'))))\n")
+            f"console.log(JSON.stringify(inspectPricingHtml(readFileSync(0, 'utf8'), {json.dumps(lang)})))\n")
         try:
             return json.loads(self('exec', '-T', 'web', 'node', '--input-type=module', '-e', script,
                                    timeout=30, input=page))

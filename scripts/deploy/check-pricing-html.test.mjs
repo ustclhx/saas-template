@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkPricingHtml, failureMessage, WRONG_VERSION } from './check-pricing-html.mjs'
-import { inspectPricingHtml } from './pricing-html.mjs'
+import { inspectPricingHtml as inspect } from './pricing-html.mjs'
 
 const baseUrl = 'https://site.example'
 const sha = 'a'.repeat(40)
 const other = 'b'.repeat(40)
+const inspectPricingHtml = (html, lang = 'en') => inspect(html, lang)
 /** 每组金额是一个套餐 */
 const offers = (groups, currency = 'USD') =>
   groups
@@ -20,13 +21,23 @@ const offers = (groups, currency = 'USD') =>
 const page = (body, { state = 'ready', plans = 1, lang = 'en' } = {}) =>
   `<html lang="${lang}"><body>` +
   `<section data-pricing-state="${state}"${plans === null ? '' : ` data-pricing-plans="${plans}"`}>${body}</section></body></html>`
-const priced = page(`<p>$<b>19</b></p><p>$190 per year</p>${offers([['19.00', '190.00']])}`)
+const pricedIn = (lang, amount = '$') =>
+  page(`<p>${amount}<b>19</b></p><p>${amount}190 per year</p>${offers([['19.00', '190.00']])}`, {
+    lang,
+  })
+const priced = pricedIn('en')
+const pricedZh = pricedIn('zh', 'US$')
 const loading = page('<p>Loading</p>', { state: 'loading', plans: null })
 const empty = page('', { plans: 0 })
+const emptyZh = page('', { plans: 0, lang: 'zh' })
 const pages = ['/pricing', '/zh/pricing']
+const entries = [
+  { path: '/pricing', lang: 'en' },
+  { path: '/zh/pricing', lang: 'zh' },
+]
 const health = (overrides = {}, status = 200) =>
   Response.json(
-    { version: sha, front: { version: sha }, pricing: { pages }, ...overrides },
+    { version: sha, front: { version: sha }, pricing: { pages: entries }, ...overrides },
     { status },
   )
 
@@ -71,6 +82,29 @@ test('报价要连同币种出现在页面文字里：脚本里的、裸数字�
     assert.deepEqual(inspectPricingHtml(page(body + offers([['19.00']]))), {}, body)
 })
 
+test('金额只在同一块看得见的文字里匹配：不跨段落拼接，隐藏的节点不算', () => {
+  const problem = (body) => inspectPricingHtml(page(body + offers([['500.00']]))).problem
+  for (const body of [
+    '<p>Prices in $</p><p>500 credits</p>',
+    '<div>$<div>500</div></div>',
+    '<p>$<br>500</p>',
+    '<p hidden>$500</p>',
+    '<div class="a" hidden=""><div>x</div><p>$500</p></div>',
+    '<p aria-hidden="true">$500</p>',
+    '<p style="color:red; display: none">$500</p>',
+    '<p>$<span hidden>500</span></p>',
+  ])
+    assert.match(problem(body) ?? '通过了', /看不到这些报价：USD 500\.00/, body)
+  for (const body of [
+    '<p><span>$</span><!-- --><b>500</b> <i>/mo</i></p>',
+    '<p hidden>x</p><p>$500</p>',
+    '<div hidden><div>x</div><br></div><p>$500</p>',
+    '<p class="hidden sm:block" title="a > b" aria-hidden="false">$500</p>',
+    '<svg aria-hidden="true"><path d=""></path></svg><p>$500</p>',
+  ])
+    assert.equal(problem(body), undefined, body)
+})
+
 test('按页面语言的写法核对，含非拉丁数字、不同的分隔符与币种位置', () => {
   for (const lang of [
     'en',
@@ -101,12 +135,12 @@ test('按页面语言的写法核对，含非拉丁数字、不同的分隔符�
         ...(Number.isInteger(amount) && { maximumFractionDigits: 0 }),
       }).format(amount)
       const html = (shown) => page(`<p>${shown}</p>${offers([[price]], currency)}`, { lang })
-      assert.deepEqual(inspectPricingHtml(html(text)), {}, `${lang} ${text}`)
+      assert.deepEqual(inspectPricingHtml(html(text), lang), {}, `${lang} ${text}`)
       const bare = new Intl.NumberFormat(lang).format(amount)
-      assert.ok(inspectPricingHtml(html(bare)).problem, `${lang} ${bare}`)
+      assert.ok(inspectPricingHtml(html(bare), lang).problem, `${lang} ${bare}`)
     }
   const persian = page(`<p>\u200e$\u06f1\u06f9</p>${offers([['19.00']])}`, { lang: 'fa' })
-  assert.deepEqual(inspectPricingHtml(persian), {})
+  assert.deepEqual(inspectPricingHtml(persian, 'fa'), {})
 })
 
 test('每个带价格的套餐都要有报价；同价的几个套餐，页面上也要出现几次', () => {
@@ -120,8 +154,12 @@ test('每个带价格的套餐都要有报价；同价的几个套餐，页面�
   assert.match(inspectPricingHtml(page('<p>$19</p>')).problem, /没有报价/)
   assert.match(inspectPricingHtml(page(offers([['19.00']], '$'))).problem, /格式不对/)
   assert.match(inspectPricingHtml(loading).problem, /加载态/)
-  assert.match(inspectPricingHtml('<html></html>').problem, /没有套餐区/)
+  assert.match(inspectPricingHtml('<html lang="en"></html>').problem, /没有套餐区/)
   assert.deepEqual(inspectPricingHtml(empty), { empty: true })
+  assert.match(
+    inspectPricingHtml(page(`<p>$19</p>${offers([['19.00']])}`, { plans: 0 })).problem,
+    /没有带价格的公开套餐，结构化数据里却有 1 个/,
+  )
 })
 
 test('刚发布还在加载：有限次重试，读到就通过；健康接口列出的各语言都查，开始和结束各核对一次版本', async () => {
@@ -129,7 +167,7 @@ test('刚发布还在加载：有限次重试，读到就通过；健康接口�
     // 数据库还没就绪时健康接口返回 503，版本照样可信
     '/api/health': [health({}, 503), health()],
     '/pricing': [new Error('reset'), loading, priced],
-    '/zh/pricing': [priced],
+    '/zh/pricing': [pricedZh],
   })
   assert.deepEqual(await run(), { pages, problems: [] })
   assert.deepEqual(visits, [
@@ -143,12 +181,12 @@ test('刚发布还在加载：有限次重试，读到就通过；健康接口�
 })
 
 test('任一语言缺价格、404、目录为空而别的有价都判失败，写明是哪一页', async () => {
-  const stuck = site({ '/pricing': [loading], '/zh/pricing': [priced] })
+  const stuck = site({ '/pricing': [loading], '/zh/pricing': [pricedZh] })
   assert.deepEqual((await stuck.run()).problems, ['/pricing：一直读不到正式目录，页面停在加载态'])
   for (const [answer, reason] of [
-    [page(offers([['19.00']])), '页面文字里看不到这些报价：USD 19.00'],
+    [page(offers([['19.00']]), { lang: 'zh' }), '页面文字里看不到这些报价：USD 19.00'],
     [new Response('', { status: 404 }), '返回 404'],
-    [empty, '目录是空的，别的语言有价格'],
+    [emptyZh, '目录是空的，别的语言有价格'],
   ]) {
     const { problems } = await site({ '/pricing': [priced], '/zh/pricing': [answer] }).run()
     assert.deepEqual(problems, [`/zh/pricing：${reason}`])
@@ -156,7 +194,7 @@ test('任一语言缺价格、404、目录为空而别的有价都判失败，�
 })
 
 test('前置或主程序在开始、结束时不是目标提交都失败，看得到价格也不算', async () => {
-  const answers = { '/pricing': [priced], '/zh/pricing': [priced] }
+  const answers = { '/pricing': [priced], '/zh/pricing': [pricedZh] }
   for (const wrong of [
     health({ version: other }),
     health({ front: { version: other } }),
@@ -176,7 +214,7 @@ test('跳过只认健康接口说明没有定价页，或每个语言的正式�
   const off = site({ '/api/health': [health({ pricing: { pages: [] } })] })
   assert.match((await off.run()).skipped, /关闭了计费/)
   assert.match(
-    (await site({ '/pricing': [empty], '/zh/pricing': [empty] }).run()).skipped,
+    (await site({ '/pricing': [empty], '/zh/pricing': [emptyZh] }).run()).skipped,
     /还没有带价格的公开套餐/,
   )
   const unknown = await site({ '/api/health': [health({ pricing: undefined })] }).run()
@@ -186,12 +224,38 @@ test('跳过只认健康接口说明没有定价页，或每个语言的正式�
 
 test('只跟随同一站点的跳转', async () => {
   const to = (location) => new Response(null, { status: 307, headers: { location } })
-  const same = site({ '/pricing': [to('/plans')], '/plans': [priced], '/zh/pricing': [priced] })
+  const same = site({ '/pricing': [to('/plans')], '/plans': [priced], '/zh/pricing': [pricedZh] })
   assert.deepEqual((await same.run()).problems, [])
-  const away = site({ '/pricing': [to('https://other.example/pricing')], '/zh/pricing': [priced] })
+  const away = site({
+    '/pricing': [to('https://other/pricing')],
+    '/zh/pricing': [pricedZh],
+  })
   assert.deepEqual((await away.run()).problems, ['/pricing：跳转到了别的站点'])
-  const loop = site({ '/pricing': [to('/pricing')], '/zh/pricing': [priced] })
+  // 健康接口给的地址解析后落到别的站点
+  const listed = { pages: [{ path: '//other/pricing', lang: 'en' }] }
+  const elsewhere = await site({ '/api/health': [health({ pricing: listed })] }).run()
+  assert.deepEqual(elsewhere.problems, ['//other/pricing：地址不在这个站点上'])
+  const loop = site({ '/pricing': [to('/pricing')], '/zh/pricing': [pricedZh] })
   assert.deepEqual((await loop.run()).problems, ['/pricing：跳转次数过多'])
+})
+
+test('每个入口最后必须是自己的语言，同语言的规范化跳转照常允许', async () => {
+  const to = (location) => new Response(null, { status: 301, headers: { location } })
+  const run = async (answers) =>
+    (await site({ '/pricing': [priced], '/zh/pricing': [pricedZh], ...answers }).run()).problems
+  assert.deepEqual(
+    await run({ '/zh/pricing': [to('/zh/pricing/')], '/zh/pricing/': [pricedZh] }),
+    [],
+  )
+  assert.deepEqual(await run({ '/zh/pricing': [to('/pricing')] }), [
+    '/zh/pricing：跳转到了别的语言的页面 /pricing',
+  ])
+  assert.deepEqual(await run({ '/pricing': [to('/zh/pricing')] }), [
+    '/pricing：跳转到了别的语言的页面 /zh/pricing',
+  ])
+  assert.deepEqual(await run({ '/zh/pricing': [priced] }), [
+    '/zh/pricing：页面语言是 en，这个入口应该是 zh',
+  ])
 })
 
 test('失败提示写明已发布且不自动退回、缺什么、先查什么和怎么只重跑；版本不对时要求重新发布', () => {
