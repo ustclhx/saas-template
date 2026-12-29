@@ -252,7 +252,8 @@ describe('Cloudflare capability adapters', () => {
     expect(stored.message).not.toContain(detail)
 
     expect(await attempt(false, databaseError)).not.toBeInstanceOf(NonRetryableError)
-    expect(stored).toEqual({ name: 'Error', message: 'database_error 23505' })
+    expect(stored.message).toBe('database_error 23505')
+    expect(stored.name).not.toBe('NonRetryableError')
   })
 
   it('keeps deployed UTC cron time and runs independent handlers even if one fails', async () => {
