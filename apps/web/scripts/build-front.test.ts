@@ -10,7 +10,7 @@ const environments = [undefined, ...(read('wrangler.front.jsonc').definedEnviron
 
 describe('前置 Worker 打包', () => {
   it('不带入校验库、数据库与主程序代码', async () => {
-    const { metafile } = await bundleFront({ security: {}, version: 'v' })
+    const { metafile } = await bundleFront({ security: { privatePaths: [] }, version: 'v' })
     const code = Object.entries(metafile.outputs).find(([file]) => file.endsWith('.js'))?.[1]
     const sources = Object.entries(code?.inputs ?? {})
       .filter(([, { bytesInOutput }]) => bytesInOutput > 0)
@@ -22,7 +22,7 @@ describe('前置 Worker 打包', () => {
   })
 
   it('产物不留只有 Vite 才提供的 import.meta.env', async () => {
-    const { outputFiles } = await bundleFront({ security: {}, version: 'v' })
+    const { outputFiles } = await bundleFront({ security: { privatePaths: [] }, version: 'v' })
     const code = outputFiles?.find(({ path }) => path.endsWith('.js'))?.text
     expect(code).toContain('ASSETS')
     expect(code, '在 build-front.ts 的 define 里补上这个值').not.toContain('import.meta.env')
@@ -47,6 +47,7 @@ describe('前置 Worker 打包', () => {
     const config = {
       features: { ...templateConfig.features, analytics: 'plausible' as const },
       analytics,
+      i18n: { ...templateConfig.i18n, enabled: true, locales: ['en', 'zh'] as const },
     }
     const vars = {
       R2_ACCOUNT_ID: 'a'.repeat(32),
@@ -59,6 +60,7 @@ describe('前置 Worker 打包', () => {
       analyticsOrigin: 'https://stats.example',
       clarity: true,
       pvuv: true,
+      privatePaths: expect.arrayContaining(['/app', '/login', '/en/login', '/zh/admin']),
     })
     expect(frontSecurity({}, templateConfig)).toMatchObject({ pvuv: false })
   })

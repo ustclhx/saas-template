@@ -5,6 +5,7 @@ import { log } from '@saas/shared/log'
 import { useNitroApp as getNitroApp, useNitroHooks as getNitroHooks } from 'nitro/app'
 import type { ServerRequest } from 'srvx'
 import { serve } from 'srvx/node'
+import { isPrivateRoute, localizedPrivatePaths } from '../features/seo/private-paths.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from '../security-headers.ts'
 import { isStaticFile } from '../server/static-files.ts'
 import { templateConfig } from '../server/template-config.ts'
@@ -13,6 +14,7 @@ import { attachWebRuntime } from './request-runtime.ts'
 import { createNodeWebProcess, prerenderRuntime } from './runtime.ts'
 
 const nitroApp = getNitroApp()
+const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
 const previewMetadata = createNodeRequestMetadata([])
 let resources: Awaited<ReturnType<typeof createNodeWebProcess>> | undefined
 let stopping = false
@@ -26,8 +28,10 @@ function withoutCache(response: Response): Response {
 
 /** Nitro preview 导入同一 fetch，但不会执行下面的生产 listen 分支。 */
 export async function fetch(request: ServerRequest): Promise<Response> {
+  const { protocol, pathname } = new URL(request.url)
   const security = {
-    https: new URL(request.url).protocol === 'https:',
+    https: protocol === 'https:',
+    noindex: isPrivateRoute(pathname, PRIVATE_ROUTES),
     analyticsOrigin: (
       plausibleSite(templateConfig.features.analytics, process.env) ??
       plausibleSite(templateConfig.features.analytics, {

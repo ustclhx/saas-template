@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "preview:front": "node scripts/local-site.ts",
     "check:links": "node scripts/check-links.mjs",
+    "check:geo": "node scripts/check-geo.mjs",
     "typecheck": "node ../../scripts/plugins/generate.mjs && node scripts/generate-route-tree.mjs && node scripts/compile-messages.mjs && node scripts/build-content.mjs && tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.node.json && tsc -p tsconfig.neutral.json",
     "test": "node ../../scripts/plugins/generate.mjs && vitest run",
     "test:front": "node test/front/run.mjs && node test/front/error-exit.mjs",

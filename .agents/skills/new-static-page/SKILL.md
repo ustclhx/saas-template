@@ -45,6 +45,8 @@ description: 在本模板新增或修改公开静态页、法律页、博客与�
 
 MDX 在 Node 构建期渲染 HTML，Worker 页面读取静态结果。正文仅接受可信仓库作者内容；不要把用户提交的 MDX 或 HTML直接交给此链路。博客草稿生产构建排除，未来日期到期前不可见；到期后需要重新构建才能更新预渲染、地图和图片。
 
+正文怎么写（首句给结论、数字加场景、来源链接紧跟主张、不写自排第一的榜单）按 `docs/runbooks/launch-gate.md` §2「内容怎么写，AI 才会引用」。
+
 UI 文案写入 `apps/web/messages/<locale>/<feature>.json`，沿用现有键名和 `m` 调用。单语言只要求默认语言；多语言覆盖启用语言。`apps/web/src/features/marketing/content.ts` 按 `i18n.untranslated` 处理缺译文（默认 `'hide'` 不发布、404；`'fallback'` 回退到默认语言），沿用它而非自建回退。内容目录中的占位路径是约定，创建实际文件时替换集合、语言与 slug。
 
 完成标准：frontmatter 满足现有 schema，文案没有硬编码到共享页面，译文或回退策略可逐项核验。

@@ -773,6 +773,8 @@ test('sync delivers project-owned extensions once and skips later template chang
     'apps/web/src/features/marketing/pricing-kind.project.ts',
     'apps/web/src/features/marketing/pricing-pages.project.ts',
     'apps/web/src/features/auth/auth-pages.project.ts',
+    'apps/web/scripts/geo-facts.project.mjs',
+    'apps/web/src/features/seo/private-paths.project.ts',
   ]
   const ownedFiles = (content) => Object.fromEntries(owned.map((path) => [path, content]))
   await template.commit(

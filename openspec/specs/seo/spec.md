@@ -41,7 +41,7 @@
 - **THEN** 两页的 hreflang 都同时列出这两个地址
 
 ### Requirement: 站点地图与抓取规则
-站点 SHALL 自动生成站点地图，其中的地址集合 MUST 等于可索引公开页面的集合（含各语言版本）：不含 404、noindex、回退页和带查询参数的地址。站点 SHALL 提供 robots 规则；应用区（`/app`）、后台（`/admin`）与接口路径 MUST 被禁止抓取，且这些页面 SHALL 带 noindex。
+站点 SHALL 自动生成站点地图，其中的地址集合 MUST 等于可索引公开页面的集合（含各语言版本）：不含 404、noindex、回退页和带查询参数的地址。站点 SHALL 提供 robots 规则；应用区（`/app`、`/account`）、后台（`/admin`）、接口、登录类页面与项目登记的需登录入口 MUST 被禁止抓取，含各语言前缀；这些地址的响应（含跳转）与页面 SHALL 带 `noindex, nofollow`。分享页与分享卡片 MUST 可抓取。
 
 #### Scenario: 站点地图内容
 - **WHEN** 搜索引擎读取站点地图
@@ -71,6 +71,10 @@
 #### Scenario: 不含私有路径
 - **WHEN** 读取 `/llms.txt`
 - **THEN** 不包含 `/app`、`/admin` 与 `/api`
+
+#### Scenario: 可索引页与私有路径冲突
+- **WHEN** 某个可索引页的地址等于某条私有路径、在它之下，或只是以它开头（`robots.txt` 的 Disallow 按开头匹配）
+- **THEN** 构建失败，报错写明是哪一页、哪一条私有路径，以及改页面名称或改登记
 
 ### Requirement: IndexNow 提交
 配置 IndexNow 密钥后，站点 SHALL 在根目录的 `/<密钥>.txt` 与 `/indexnow.txt` 公开该密钥，生产发布后 SHALL 以 `/<密钥>.txt` 为 keyLocation 提交这一版新增、lastmod 变化或首次带上 lastmod 的本站地址，只提交给一个 IndexNow 端点；提交失败 MUST NOT 使发布失败。同一部署的全部域名 SHALL 共用这一密钥。变化的地址超过每站上限时 SHALL 告警，写明超出的地址不会在后续发布自动补交以及手动补交的命令。未配置或文件名与密钥不完全相同时 MUST 返回 404；未配置时 MUST NOT 提交。密钥 MUST NOT 写入仓库，密钥文件路径 MUST NOT 出现在应用请求日志与错误上报中。

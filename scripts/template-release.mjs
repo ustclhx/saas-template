@@ -91,6 +91,10 @@ const projectOwnedFiles = [
     guidance: 'put template critical CSS allow rules in apps/web/scripts/marketing-html.mjs',
   },
   {
+    path: 'apps/web/scripts/geo-facts.project.mjs',
+    guidance: 'put template launch check rules in apps/web/scripts/check-geo.mjs',
+  },
+  {
     path: 'apps/web/src/features/ai/chat-composer.project.tsx',
     guidance: 'put template composer estimate changes in apps/web/src/features/ai/model-picker.tsx',
   },
@@ -141,6 +145,10 @@ const projectOwnedFiles = [
   {
     path: 'apps/web/src/features/marketing/pricing-pages.project.ts',
     guidance: 'put template prerender rules in apps/web/src/features/marketing/prerender.ts',
+  },
+  {
+    path: 'apps/web/src/features/seo/private-paths.project.ts',
+    guidance: 'put template private paths in apps/web/src/features/seo/private-paths.ts',
   },
   {
     path: 'apps/web/src/features/auth/auth-pages.project.ts',

@@ -32,6 +32,21 @@ describe('统一安全响应头', () => {
     expect(result.get('Content-Security-Policy-Report-Only')).toContain("frame-ancestors 'none'")
   })
 
+  it('私有路径的响应补 X-Robots-Tag，上游已写的不改', () => {
+    const redirect = { location: '/login' }
+    expect(withSecurityHeaders(redirect, { https: true, noindex: true }).get('x-robots-tag')).toBe(
+      'noindex, nofollow',
+    )
+    expect(withSecurityHeaders(redirect, { https: true, noindex: false }).has('x-robots-tag')).toBe(
+      false,
+    )
+    expect(
+      withSecurityHeaders({ 'x-robots-tag': 'noindex' }, { https: true, noindex: true }).get(
+        'x-robots-tag',
+      ),
+    ).toBe('noindex')
+  })
+
   it('CSP 只授权本请求 nonce 与精确集成域名', () => {
     const csp = contentSecurityPolicy({
       https: true,

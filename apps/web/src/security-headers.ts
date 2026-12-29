@@ -13,13 +13,18 @@ export interface SecurityHeaderOptions {
   readonly clarity?: boolean | undefined
   /** 部署配置了 pvuv site（PVUV_SITE / PVUV_SITES）时放行其脚本与上报域名；未配置时策略不含 pvuv */
   readonly pvuv?: boolean | undefined
+  /** 登录后与登录类页面、接口（features/seo/private-paths.ts）：跳转与出错的响应也不让搜索引擎收录 */
+  readonly noindex?: boolean | undefined
 }
 
 /** 前置 Worker 的静态页策略用到的公开值，构建时从 web 已选定环境的配置算出（scripts/build-front.ts） */
 export type FrontSecurity = Pick<
   SecurityHeaderOptions,
   'r2AccountId' | 'analyticsOrigin' | 'clarity' | 'pvuv'
->
+> & {
+  /** 各语言前缀下的私有路径，前置据此决定 noindex */
+  readonly privatePaths: readonly string[]
+}
 
 /** 只列出浏览器实际使用的集成。Sentry 只在服务端运行，浏览器不连接它，策略不含其域名。 */
 export function contentSecurityPolicy(options: SecurityHeaderOptions): string {
@@ -77,6 +82,7 @@ export function withSecurityHeaders(headers: HeadersInit, options: SecurityHeade
     'Content-Security-Policy-Report-Only': contentSecurityPolicy(options),
   }
   if (options.https) defaults['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+  if (options.noindex) defaults['X-Robots-Tag'] = 'noindex, nofollow'
   for (const [name, value] of Object.entries(defaults)) {
     if (!result.has(name)) result.set(name, value)
   }

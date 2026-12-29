@@ -1,5 +1,4 @@
 import { templateConfig } from '../../server/template-config.ts'
-import { localePrefix } from '../i18n/locale-url.ts'
 import type { SeoPage } from './metadata.ts'
 import {
   absoluteUrl,
@@ -8,6 +7,14 @@ import {
   localizedPath,
   pageAlternates,
 } from './metadata.ts'
+import { NAMED_CRAWLERS } from './named-crawlers.ts'
+import {
+  isUnderPath,
+  localizedPrivatePaths,
+  pathPrefixes,
+  SHARE_CARD_PATH,
+  SHARE_PAGE_PATH,
+} from './private-paths.ts'
 
 export function escapeXml(text: string): string {
   return text.replace(
@@ -19,7 +26,7 @@ export function escapeXml(text: string): string {
 
 /** 分享页与分享卡片只供社交平台抓取（noindex），不进站点地图与 llms.txt。 */
 export function isSharePath(path: string): boolean {
-  return /^\/(?:s|share-card)(?:\/|$)/.test(path)
+  return isUnderPath(path, [SHARE_PAGE_PATH, SHARE_CARD_PATH])
 }
 
 /** 站点地图与 llms.txt 只列可索引的真实页面：排除分享页、`indexable: false` 与缺少译文的回退页 */
@@ -61,24 +68,19 @@ export function llmsTxt(pages: readonly SeoPage[], appUrl: string): string {
   return [`# ${templateConfig.app.name}`, '', '## Pages', '', ...links, ''].join('\n')
 }
 
+/**
+ * 点名的爬虫与 `*` 写在同一组：爬虫一旦有自己的分组就不再看 `*` 组，分开写会漏掉私有路径的 Disallow。
+ */
 export function robots(appUrl: string, sitemaps: readonly string[] = []): string {
-  const prefixes = [
-    '',
-    ...(templateConfig.i18n.enabled
-      ? templateConfig.i18n.locales.map((locale) => `/${localePrefix(locale)}`)
-      : []),
-  ]
   const sitemapUrls = new Set(
     ['/sitemap.xml', ...sitemaps].map((path) => absoluteUrl(appUrl, path)),
   )
   return [
-    'User-agent: *',
-    ...prefixes.flatMap((prefix) =>
-      ['/app', '/account', '/admin', '/api'].map((path) => `Disallow: ${prefix}${path}`),
-    ),
+    ...['*', ...NAMED_CRAWLERS].map((name) => `User-agent: ${name}`),
+    ...localizedPrivatePaths(templateConfig.i18n).map((path) => `Disallow: ${path}`),
     // 社交平台抓取器需要读取分享页与卡片图片；是否收录由响应的 noindex 决定。
-    'Allow: /share-card/',
-    ...prefixes.map((prefix) => `Allow: ${prefix}/s/`),
+    `Allow: ${SHARE_CARD_PATH}/`,
+    ...pathPrefixes(templateConfig.i18n).map((prefix) => `Allow: ${prefix}${SHARE_PAGE_PATH}/`),
     ...Array.from(sitemapUrls, (url) => `Sitemap: ${url}`),
     '',
   ].join('\n')
