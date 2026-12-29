@@ -130,6 +130,8 @@ async function main() {
       },
     })
   let site
+  /** 正在做哪一步，中途出错时报出来 */
+  let step = '准备'
   try {
     const titles = notices(root)
     const account = `/_serverFn/${publicReadFunctionId('src/features/settings/account.functions.ts', 'getAccount')}`
@@ -204,9 +206,13 @@ async function main() {
       ],
       [['账号页面', '/account', html, 500, titles[500], 'Sentry']],
     ]
-    for (const round of rounds) {
+    for (const [index, round] of rounds.entries()) {
+      const at = `第 ${index + 1} 轮`
+      step = `${at}结束上一轮的站点`
       await site?.stop()
+      step = `${at}启动站点`
       site = await start()
+      step = `${at}预热`
       // 预热：新实例第一次动态请求要加载整个应用，较大的项目在本机要几十秒，不能算进下面的 15 秒。
       // 不带会话调用同一个函数，不连数据库，也不产生要核对的事件
       const warm = await fetch(site.url + account, {
@@ -215,15 +221,20 @@ async function main() {
         headers: rpc(site.url),
       })
       await warm.arrayBuffer()
-      for (const exit of round) await check(...exit)
+      for (const exit of round) {
+        step = `${at}核对「${exit[0]}」`
+        await check(...exit)
+      }
     }
+    step = '汇总'
     // 迟到的日志与事件
     await new Promise((done) => setTimeout(done, 1_000))
     if (count(log) + count(events.join('\n')) > 0)
       failures.push('汇总：日志或事件里有不该出现的内容')
   } catch (error) {
-    // 只报类型：说明文字可能带日志内容
-    failures.push(`检查没有跑完（${error instanceof Error ? error.name : typeof error}）`)
+    // 只报停在哪一步、类型与固定的原因：说明文字可能带日志内容
+    const kind = error instanceof Error ? error.name : typeof error
+    failures.push(`检查没有跑完：停在${step}（${kind === 'LocalSiteError' ? error.reason : kind}）`)
   } finally {
     await site?.stop()
     sentry.close()

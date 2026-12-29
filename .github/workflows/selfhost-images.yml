@@ -27,6 +27,7 @@ on:
       # 上面的配置与两种构建共用的入口 vite-shared.ts，以及它们直接引入的构建脚本（workflows.test.mjs 按实际 import 核对）
       - 'apps/web/scripts/vite-shared.ts'
       - 'apps/web/scripts/vite-plugins.project.ts'
+      - 'apps/web/scripts/bundler-runtime-map.ts'
       - 'apps/web/scripts/client-analytics.ts'
       - 'apps/web/scripts/client-pricing-mode.ts'
       - 'apps/web/scripts/client-pure-schemas.ts'

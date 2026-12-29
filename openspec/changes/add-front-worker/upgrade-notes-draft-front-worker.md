@@ -253,7 +253,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 ### 发布检查、请求日志和菜单的几处修正
 
 - 发生了什么：内联脚本里有 `i<k.length` 这类写法时，发布检查会漏读后面的正文，误报「缺少内容」；请求日志把 `/llms-full.txt` 当成收录密钥文件，记成 `/{key}.txt`；错误上报里带查询参数的这类地址认不出来；鼠标悬停打开的菜单在电脑很忙时，移开后可能不关；生成的项目缺少自托管的三个示例配置（备份、对象存储、只读副本）；只卖一类套餐或只有一种语言的项目，`test:front` 会失败。
-- 现在：都已改好。发布检查改用按 HTML 标准解析的库 `parse5`，属性里写着标签字样也不会读错。`indexnow`、`llms-full`、`security` 这几个公开文件名（不分大小写）不能再当 `INDEXNOW_KEY`，设成它们按没有配置处理，不提交收录。`test:front` 按 `pricing-kind.project.ts` 写明的套餐类型和启用的语言核对。
+- 现在：都已改好。`test:front` 的错误出口检查没跑完时，会写明停在哪一步。发布检查改用按 HTML 标准解析的库 `parse5`，属性里写着标签字样也不会读错。`indexnow`、`llms-full`、`security` 这几个公开文件名（不分大小写）不能再当 `INDEXNOW_KEY`，设成它们按没有配置处理，不提交收录。`test:front` 按 `pricing-kind.project.ts` 写明的套餐类型和启用的语言核对。
 - 对你的影响：同步后会多出 `deploy/selfhost/.env.backup.example`、`.env.object-storage.example`、`.env.replica.example`，`.gitignore` 也多三行例外，每行只放行其中一个文件。
 - 要你做什么：`.gitignore` 自己改过、同步时有冲突的，保留 `!/deploy/selfhost/.env.backup.example` 等三行，否则这三个文件提交不进去；不要写成 `!.env.*.example`，那会把别处装着真实配置的同名文件也放进仓库。`INDEXNOW_KEY` 正好是上面三个名字之一的，换一把随机的密钥，web 运行环境和生产部署的 GitHub secret 两处一起换。定价页的付款链接不进 `/app` 而是自己的入口（如 `/buy`）的，确认它已登记在 `private-paths.project.ts`。
 
