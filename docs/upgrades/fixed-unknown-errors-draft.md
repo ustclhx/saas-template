@@ -17,6 +17,8 @@ breaking: true
 - 后台任务的失败原因：能不能重试仍按原来的错误判断；引擎里保存的失败说明，遇到数据库错误时只写错误类型与错误码。
 - 对你的影响：没有改过服务端函数的项目不受影响。有服务端函数直接抛出普通对象或字符串来传业务结果的，或页面按入参校验的说明文字判断的，要按「必须执行的动作」修改。
 
+- 自托管：业务错误按原定状态码与错误码返回，与 Cloudflare 一致。之前的自托管产物因入口文件改名，生成分享卡片时会加载失败，本次一并修好。`pnpm build:node` 新增 `apps/web/scripts/check-node-duplicates.mjs`，本仓库的源文件被打包成多份，或某个产物文件缺少 source map、追不到原源码时构建失败；改过 `apps/web/vite.node.config.ts` 或 `apps/web/scripts/build-node-bootstrap.mjs` 的项目，合并时两个文件要一起采用。
+
 改法示例，页面从收到的错误上读取 `code`、`message` 与 `details`：
 
 ```ts
