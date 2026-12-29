@@ -1,7 +1,8 @@
 // Worker 入口（wrangler.jsonc 的 main）。
 // 只处理前置 Worker（src/front/index.ts）转来的请求：预渲染页与项目闸门都在前置，这里不再查找预渲染页。
 // 静态文件（server/static-files.ts）前置没有时才到这里再查一次，两边都没有就回不缓存的 404。
-// 请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500。
+// 请求在交给 TanStack Start 处理之前校验环境变量与核心绑定，缺失或非法时返回 500；
+// 公开的定价页除外，只用取目录所需的部分照常渲染（server/cloudflare/pricing-runtime.ts）。
 // 启用插件声明的绑定按插件单独校验，缺失只让该插件入口返回 503（env.ts）。
 // IndexNow 密钥文件（features/seo/indexnow-key.ts）在公开 API 闸之后、Start 之前返回。
 // /admin/** 的请求先经角色守卫，非 admin 与不存在的页面得到相同的 404（features/admin/gate.ts）。
@@ -60,6 +61,7 @@ import { createWebAuth } from './server/auth.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from './server/auth-email.ts'
 import { staticFileResponse } from './server/cloudflare/assets.ts'
 import { checkEnv, pluginBindingStatus, webEnvSchema } from './server/cloudflare/env.ts'
+import { createPricingRuntime, isPricingPage } from './server/cloudflare/pricing-runtime.ts'
 import { captureServerError, instrumentWeb, sentryEnabled } from './server/cloudflare/sentry.ts'
 import {
   FRONT_VERSION_HEADER,
@@ -137,7 +139,12 @@ export default {
             return response
           }
           const response =
-            invalid ??
+            (invalid && isPricingPage(request)
+              ? await withWebRuntime(
+                  createPricingRuntime(env, request, requestMeta, ctx, front),
+                  () => degradedPricing(request),
+                )
+              : invalid) ??
             (await withWebRuntime(createCloudflareWebRuntime(env, requestMeta, ctx, front), () =>
               worker.fetch(request, env, ctx),
             ))
@@ -203,6 +210,20 @@ async function logged(request: Request, handle: () => Promise<Response>): Promis
 // 交给 TanStack Start 的仍是原始地址，语言前缀由路由器的 rewrite 去掉（与 SSR 后的客户端一致）
 function localized(request: Request): Promise<Response> {
   return localizeRequest(request, getWebRuntime(), () => startHandler(request))
+}
+
+/** 环境校验失败时的定价页：不经过插件、后台与公开接口的前置处理；配置修好前的响应一律不缓存 */
+async function degradedPricing(request: Request): Promise<Response> {
+  const response = await logged(request, () =>
+    withRequestedPath(request, async () => localized(gateLocaleRequest(request))),
+  )
+  const headers = new Headers(response.headers)
+  headers.set('cache-control', 'no-store')
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
 }
 
 /** Workers 的默认 Cache API；web 的 tsconfig 同时含 DOM 声明，`caches.default` 在此显式取用。 */

@@ -60,7 +60,7 @@ function planPrices(catalog: PricingCatalog, planId: string) {
 }
 
 /**
- * 访客在定价页能看到的价格：订阅为月付、年付两种切换各自显示的那一笔（缺年价时年付显示的也是月价，只算一笔），
+ * 访客在定价页能看到的价格：订阅为月付、年付两种切换各自显示的那一笔（只有一种周期时两种切换显示同一笔，只算一笔），
  * 积分包一笔。结构化报价只输出这些，与页面金额一致。`available`：同一笔价格有任一渠道可买即为可买。
  */
 export function displayedPrices(catalog: PricingCatalog, plan: PricingCatalog['plans'][number]) {
@@ -143,15 +143,19 @@ export function planPrice<P extends { readonly interval: BillingInterval | null 
   return pricingForInterval(plan, interval)[0]
 }
 
-/** 订阅卡展示的价格：年付模式下只有月价的套餐回退显示月价，并标记 `monthlyOnly` */
+/**
+ * 订阅卡展示的价格：当前周期没有价格时显示另一周期的那一笔，周期随之改变。
+ * 年付模式下只有月价的套餐标记 `monthlyOnly`；月付模式下只有年价的套餐直接显示年价与年付周期。
+ */
 export function subscriptionDisplayPrice<P extends { readonly interval: BillingInterval | null }>(
   plan: { readonly type: 'subscription' | 'credit_pack'; readonly prices: readonly P[] },
   interval: BillingInterval,
 ): { price: P; interval: BillingInterval; monthlyOnly: boolean } | undefined {
   const price = planPrice(plan, interval)
   if (price) return { price, interval, monthlyOnly: false }
-  const monthly = interval === 'year' ? planPrice(plan, 'month') : undefined
-  return monthly ? { price: monthly, interval: 'month', monthlyOnly: true } : undefined
+  const other = interval === 'year' ? 'month' : 'year'
+  const fallback = planPrice(plan, other)
+  return fallback ? { price: fallback, interval: other, monthlyOnly: other === 'month' } : undefined
 }
 
 /**

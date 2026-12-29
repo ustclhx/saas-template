@@ -329,8 +329,10 @@ class Acceptance:
     def fixture(self):
         source = self.directory / 'fixture-source'
         runtime = source / 'deploy/selfhost'
+        # 待验收的旧发布包里没有 SOURCE_PATHS：那时的运行文件都在 deploy/selfhost 下
+        sources = getattr(self.module, 'SOURCE_PATHS', {})
         for name in self.module.RUNTIME_FILES:
-            target = runtime / name
+            target = source / sources.get(name, 'deploy/selfhost/' + name)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.bundle / name, target)
         (runtime / 'images').mkdir()

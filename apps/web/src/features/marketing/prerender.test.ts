@@ -4,30 +4,24 @@ import { localeRedirect, requestLocaleRouting } from '../i18n/locale-url.ts'
 import {
   isPrerenderedAuthPage,
   isPrerenderedPath,
-  isPrerenderedPricingPage,
-  isPricingPrerendered,
   type PrerenderConfig,
   type PrerenderRules,
   prerenderEntryPages,
   prerenderedAuthPages,
-  prerenderedPricingPages,
   prerenderRules,
 } from './prerender.ts'
 
 const locales = ['en', 'zh']
 const config = {
   marketing: { enabled: true },
-  billing: { enabled: true },
   i18n: { enabled: true, locales, defaultLocale: 'en' },
   seo: { linking: { sites: [] } },
 }
-// 固定规则：项目从 PRERENDERED_PREFIXES 去掉 /pricing 或写了自己的清单时，这里的断言不变
+// 固定规则：项目改了 PRERENDERED_PREFIXES 或写了自己的清单时，这里的断言不变
 const rules: PrerenderRules = {
-  prefixes: ['/pricing', '/blog', '/legal', '/docs', '/guides'],
-  pricingPages: undefined,
+  prefixes: ['/blog', '/legal', '/docs', '/guides'],
   authPages: [],
 }
-const withoutBilling = { ...config, billing: { enabled: false } }
 const withoutMarketing = { ...config, marketing: { enabled: false } }
 
 describe('预渲染范围（tasks.md 3.1、3.3）', () => {
@@ -46,80 +40,21 @@ describe('预渲染范围（tasks.md 3.1、3.3）', () => {
     }
   })
 
-  it('定价页在各语言下都预渲染；关闭计费或营销页时不生成', () => {
-    for (const path of ['/pricing', '/zh/pricing', '/pricing?ref=x']) {
-      expect(isPrerenderedPath(path, locales, config, rules), path).toBe(true)
-      expect(isPrerenderedPath(path, locales, withoutBilling, rules), path).toBe(false)
-      expect(isPrerenderedPath(path, locales, withoutMarketing, rules), path).toBe(false)
-    }
-    expect(isPricingPrerendered(config, rules)).toBe(true)
-    expect(isPricingPrerendered(withoutBilling, rules)).toBe(false)
-    expect(isPricingPrerendered(withoutMarketing, rules)).toBe(false)
-  })
-
-  it('入口为各语言首页与定价页：默认语言无前缀；关闭计费时没有定价页，关闭营销页时为空', () => {
+  it('入口为各语言首页：默认语言无前缀；关闭营销页时为空', () => {
     expect(prerenderEntryPages(locales, 'en', config, rules)).toEqual([
-      { path: '/' },
-      { path: '/zh' },
-      { path: '/pricing' },
-      { path: '/zh/pricing' },
-    ])
-    expect(prerenderEntryPages(locales, 'en', withoutBilling, rules)).toEqual([
       { path: '/' },
       { path: '/zh' },
     ])
     expect(prerenderEntryPages(locales, 'en', withoutMarketing, rules)).toEqual([])
   })
 
-  it('去掉 /pricing 的项目保持动态：没有定价页入口，各语言都不预渲染', () => {
-    const dynamic = { ...rules, prefixes: ['/blog'] }
-    expect(isPricingPrerendered(config, dynamic)).toBe(false)
-    expect(prerenderedPricingPages(locales, 'en', config, dynamic)).toEqual([])
-    for (const path of ['/pricing', '/zh/pricing'])
-      expect(isPrerenderedPath(path, locales, config, dynamic), path).toBe(false)
-  })
-
-  it('项目自有清单取代默认清单：入口与范围只认清单里的路径，关闭计费时同样不生成', () => {
-    const own = { ...rules, pricingPages: ['/west/pricing', '/east/plans'] }
-    expect(prerenderEntryPages(locales, 'en', config, own)).toEqual([
-      { path: '/' },
-      { path: '/zh' },
-      { path: '/west/pricing' },
-      { path: '/east/plans' },
-    ])
-    expect(isPrerenderedPath('/east/plans?ref=x', locales, config, own)).toBe(true)
-    expect(isPrerenderedPath('/zh/pricing', locales, config, own)).toBe(false)
-    expect(isPrerenderedPath('/east/plans', locales, withoutBilling, own)).toBe(false)
-    expect(isPricingPrerendered(config, { ...rules, pricingPages: [] })).toBe(false)
-  })
-
-  it('某一页在不在定价页清单里：全部、部分、没有预渲染，以及按站点分目录', () => {
-    const listed = (path: string, own: PrerenderRules) =>
-      isPrerenderedPricingPage(path, locales, 'en', config, own)
-    const paths = [
-      '/pricing?ref=x',
-      '/zh/pricing/',
-      '/en/pricing',
-      '/west/pricing',
-      '/east/zh/plans',
-    ]
-    const cases: [PrerenderRules, boolean[]][] = [
-      [rules, [true, true, false, false, false]],
-      [{ ...rules, pricingPages: ['/pricing'] }, [true, false, false, false, false]],
-      [{ ...rules, pricingPages: ['/east/zh/plans'] }, [false, false, false, false, true]],
-      [{ ...rules, prefixes: [] }, [false, false, false, false, false]],
-      [{ ...rules, pricingPages: [] }, [false, false, false, false, false]],
-    ]
-    for (const [own, expected] of cases)
-      expect(paths.map((path) => listed(path, own))).toEqual(expected)
-    expect(isPrerenderedPricingPage('/pricing', locales, 'en', withoutBilling, rules)).toBe(false)
-  })
-
-  it('本项目清单里的路径写法正确，都在预渲染范围里', () => {
+  it('定价页各语言都由服务端直出，不预渲染：静态页里没有价格，不执行脚本的爬虫看不到', () => {
     const { i18n } = templateConfig
-    for (const path of prerenderedPricingPages(i18n.locales, i18n.defaultLocale, templateConfig)) {
-      expect(path).toMatch(/^(?:\/[a-z0-9-]+)+$/)
-      expect(isPrerenderedPath(path, i18n.locales, templateConfig), path).toBe(true)
+    const pages = i18n.locales.flatMap((locale) => ['/pricing', `/${locale.toLowerCase()}/pricing`])
+    const entries = prerenderEntryPages(i18n.locales, i18n.defaultLocale, templateConfig)
+    for (const page of pages) {
+      expect(isPrerenderedPath(page, i18n.locales, templateConfig), page).toBe(false)
+      expect(entries, page).not.toContainEqual({ path: page })
     }
   })
 })
@@ -198,10 +133,8 @@ describe('多站点、各站默认语言不同（add-front-worker 整体审查�
     seo: { linking: { sites } },
   })
   const defaults: PrerenderRules = { ...rules, authPages: undefined }
-  const generated = (target: PrerenderConfig, own = defaults) => [
-    ...prerenderedPricingPages(locales, 'en', target, own),
-    ...prerenderedAuthPages(locales, 'en', target, own),
-  ]
+  const generated = (target: PrerenderConfig, own = defaults) =>
+    prerenderedAuthPages(locales, 'en', target, own)
 
   /** 前置先找静态页，找不到才交给主 Worker 做跳转 */
   const visit = (target: PrerenderConfig, address: string) => {
@@ -220,7 +153,6 @@ describe('多站点、各站默认语言不同（add-front-worker 整体审查�
       expect(visit(target, `https://west.example${page}`), page).toBe('动态页')
     }
     expect(generated(target)).toEqual([])
-    expect(isPricingPrerendered(target, defaults)).toBe(false)
     // 本来就预渲染的页面不受影响
     expect(isPrerenderedPath('/zh/blog/welcome', locales, target, defaults)).toBe(true)
     expect(prerenderEntryPages(locales, 'en', target, defaults)).toEqual([
@@ -238,7 +170,7 @@ describe('多站点、各站默认语言不同（add-front-worker 整体审查�
 
   it('没有按域名区分地址规则的照旧生成', () => {
     const all = generated(config)
-    expect(all).toHaveLength(8)
+    expect(all).toHaveLength(6)
     // 分组没有域名时不影响请求；只有一个站点且默认语言相同；关闭多语言时不按域名跳转
     expect(generated(withSites(west, { ...east, hosts: [] }))).toEqual(all)
     expect(generated(withSites({ ...west, locales }))).toEqual(all)
@@ -247,9 +179,8 @@ describe('多站点、各站默认语言不同（add-front-worker 整体审查�
   })
 
   it('项目明确写了清单的按清单', () => {
-    const own = { ...rules, pricingPages: ['/east/pricing'], authPages: ['/east/login'] }
-    expect(generated(withSites(west, east), own)).toEqual(['/east/pricing', '/east/login'])
-    for (const page of ['/east/pricing', '/east/login'])
-      expect(isPrerenderedPath(page, locales, withSites(west, east), own), page).toBe(true)
+    const own = { ...rules, authPages: ['/east/login'] }
+    expect(generated(withSites(west, east), own)).toEqual(['/east/login'])
+    expect(isPrerenderedPath('/east/login', locales, withSites(west, east), own)).toBe(true)
   })
 })

@@ -26,10 +26,12 @@ vi.mock('@tanstack/react-start', async (original) => {
 const state = vi.hoisted(() => ({
   runtime: undefined as unknown,
   request: new Request('https://app.example/'),
+  setHeader: vi.fn(),
 }))
 vi.mock('@tanstack/react-start/server', async (original) => ({
   ...(await original<typeof import('@tanstack/react-start/server')>()),
   getRequest: () => state.request,
+  setResponseHeader: state.setHeader,
 }))
 vi.mock('../../server/runtime.ts', async (original) => ({
   ...(await original<typeof import('../../server/runtime.ts')>()),
@@ -41,14 +43,13 @@ vi.stubGlobal('__PRICING_SNAPSHOT__', examplePricingCatalog())
 import { publicReadFunctionId } from '../../../scripts/public-read-function-ids.ts'
 import { getLocale } from '../../paraglide/runtime.js'
 import { Route as RootRoute } from '../../routes/__root.tsx'
-import { Route as PricingRoute } from '../../routes/pricing.tsx'
 import { createWebAuth } from '../../server/auth.ts'
 import { OPTIONAL_READ_DEADLINE_MS } from '../../server/optional-read.ts'
 import { publicRead } from '../../server/public-read.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { localizeRequest } from '../i18n/request.server.ts'
-import { prerenderedPricingPages } from '../marketing/prerender.ts'
 import { getMarketingPricing } from '../marketing/pricing.functions.ts'
+import { CATALOG_WAIT_MS } from '../marketing/pricing-cache.server.ts'
 
 const SECRET = 'root-loader-deadline-secret-0123456789abcdef'
 const sockets = new Set<Socket>()
@@ -134,55 +135,72 @@ async function timed<T>(run: () => Promise<T>) {
 
 // 截止时间加上调度与驱动开销的余量；修复前根加载会一直等到驱动连接超时（这里设为 30 秒）
 const LIMIT_MS = OPTIONAL_READ_DEADLINE_MS + 700
-const loadRoot = () => (RootRoute.options.loader as () => Promise<Record<string, unknown>>)()
-/** 服务端读取目录：动态定价页的加载，以及预渲染页打开后浏览器的第一次读取 */
+const loadRoot = (pathname = '/s/share-id') =>
+  (
+    RootRoute.options.loader as unknown as (options: {
+      location: { pathname: string }
+    }) => Promise<Record<string, unknown>>
+  )({ location: { pathname } })
+/** 手上没有任何目录时，定价页的加载最多等这么久（pricing-cache.server.ts） */
+const PRICING_LIMIT_MS = CATALOG_WAIT_MS + 700
+/** 服务端读取目录：定价页的加载 */
 const loadPricing = async (): Promise<unknown> => getMarketingPricing()
 
 describe('数据库挂起时公开页的根布局与定价加载按时返回', () => {
   it('匿名请求：公告超时按「暂未读到」返回并交给后台继续', async () => {
-    state.request = new Request('https://app.example/pricing')
-    const [root, pricing] = await Promise.all([timed(loadRoot), timed(loadPricing)])
+    state.request = new Request('https://app.example/s/share-id')
+    const [root, pricing] = await Promise.all([timed(() => loadRoot()), timed(loadPricing)])
     expect(root.ms).toBeLessThan(LIMIT_MS)
-    expect(pricing.ms).toBeLessThan(LIMIT_MS)
+    expect(pricing.ms).toBeLessThan(PRICING_LIMIT_MS)
     expect(root.value).toMatchObject({ announcement: null })
     // 构建快照的金额与可买状态未确认，不下发
     expect(pricing.value).toMatchObject({ plans: [], prices: [], snapshot: true })
+    // 没有价格的页面不留在边缘或浏览器缓存里
+    expect(state.setHeader).toHaveBeenCalledWith('cache-control', 'no-store')
     // 公告读取与目录刷新都在后台继续
     expect(background.length).toBeGreaterThanOrEqual(2)
   })
 
-  const { i18n } = templateConfig
-  const [prerenderedPage] = prerenderedPricingPages(
-    i18n.locales,
-    i18n.defaultLocale,
-    templateConfig,
-  )
-  it.skipIf(!prerenderedPage)(
-    '预渲染的定价页：服务端渲染不读目录，不连接数据库，也不触发后台刷新',
-    async () => {
-      const before = connections
-      const loaded = await (PricingRoute.options.loader as (context: object) => unknown)({
-        abortController: new AbortController(),
-        location: { publicHref: prerenderedPage },
-      })
-      expect(loaded).toEqual({ plans: [], prices: [], providers: [], snapshot: true, unread: true })
-      expect(connections - before).toBe(0)
-      expect(background).toHaveLength(0)
-    },
-  )
-
   it('带有效签名会话：根加载不读会话，加载数据与匿名请求相同（会进入可共享缓存的公开页 HTML）', async () => {
-    state.request = new Request('https://app.example/pricing')
+    state.request = new Request('https://app.example/s/share-id')
     const anonymous = await loadRoot()
-    state.request = new Request('https://app.example/pricing', {
+    state.request = new Request('https://app.example/s/share-id', {
       headers: { cookie: await sessionCookie() },
     })
-    const [root, pricing] = await Promise.all([timed(loadRoot), timed(loadPricing)])
+    const [root, pricing] = await Promise.all([timed(() => loadRoot()), timed(loadPricing)])
     expect(root.ms).toBeLessThan(LIMIT_MS)
-    expect(pricing.ms).toBeLessThan(LIMIT_MS)
+    expect(pricing.ms).toBeLessThan(PRICING_LIMIT_MS)
     expect(root.value).toEqual(anonymous)
     expect(Object.keys(root.value).sort()).toEqual(['announcement', 'appUrl', 'plausible'])
   })
+})
+
+describe('定价页不让爬虫唤醒数据库', () => {
+  // 语言前缀在路由器里已去掉，两种语言走到根加载时都是 /pricing
+  it.each(['/pricing', '/zh/pricing'])(
+    '%s：目录已在共享缓存、公告缓存为空时，匿名打开不连接数据库',
+    async (path) => {
+      state.request = new Request(`https://app.example${path}`)
+      const { createPricingCache } = await import('../marketing/pricing-cache.server.ts')
+      const catalog = examplePricingCatalog()
+      const runtime = state.runtime as Parameters<
+        ReturnType<typeof createPricingCache>['read']
+      >[0] & { cache: { get: ReturnType<typeof vi.fn> } }
+      runtime.cache.get.mockImplementation(async (key: string) =>
+        key.startsWith('pricing:') ? { catalog, fetchedAt: Date.now() - 59 * 60_000 } : null,
+      )
+      const before = connections
+      const [root, priced] = await Promise.all([
+        loadRoot('/pricing'),
+        createPricingCache().read(runtime, { plans: [], prices: [] }),
+      ])
+      expect(root.announcement).toBeNull()
+      expect(priced).toBe(catalog)
+      await Promise.all(background)
+      expect(background).toHaveLength(0)
+      expect(connections - before).toBe(0)
+    },
+  )
 })
 
 describe('数据库挂起时带会话的 server function 请求不被语言中间件卡住', () => {

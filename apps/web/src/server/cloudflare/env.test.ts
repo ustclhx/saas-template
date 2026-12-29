@@ -12,10 +12,16 @@ vi.setConfig({ testTimeout: 20_000 })
 vi.mock('@saas/platform/cloudflare', () => ({
   createCloudflareWorkflow: vi.fn(),
   createCloudflareRequestMetadata: () => ({ requestId: 'entry-request', clientIp: null }),
+  createCloudflareBackgroundTasks: () => ({ waitUntil: vi.fn() }),
+  createCloudflareKv: (binding: unknown) => binding,
+  createCloudflareDatabase: (env: { HYPERDRIVE: { connectionString: string } }) => ({
+    business: () => env.HYPERDRIVE.connectionString,
+  }),
 }))
+const start = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-start/server', async (original) => ({
   ...(await original<typeof import('@tanstack/react-start/server')>()),
-  createStartHandler: () => vi.fn(),
+  createStartHandler: () => start,
 }))
 vi.mock('./sentry.ts', async (original) => ({
   ...(await original<typeof import('./sentry.ts')>()),
@@ -263,4 +269,59 @@ describe('主 Worker 环境校验失败', () => {
       expect.objectContaining({ event: 'env.invalid', missing: ['BETTER_AUTH_SECRET'] }),
     )
   })
+
+  it.skipIf(!templateConfig.billing.enabled).each(['EMAIL_QUEUE', 'HYPERDRIVE', 'CACHE'] as const)(
+    '缺少 %s 时只有各语言的定价页照常渲染，不缓存、不带支付密钥，其余动态路由与接口仍 500',
+    async (binding) => {
+      captureErrors()
+      const { [binding]: _, ...env } = { ...completeEnv(), STRIPE_SECRET_KEY: 'sk_test_hidden' }
+      const { getWebRuntime } = await import('../runtime.ts')
+      const { default: entry } = await import('../../server.ts')
+      const seen: unknown[] = []
+      start.mockImplementation(async () => {
+        const runtime = getWebRuntime()
+        seen.push(runtime.config)
+        expect(runtime.purchaseClosed).toBe(true)
+        // 缺数据库时在读目录的地方才出错，由定价页按读库失败处理
+        if (binding === 'HYPERDRIVE') expect(() => runtime.db).toThrow()
+        else expect(runtime.db).toBe(SECRET)
+        expect(() => runtime.auth).toThrow()
+        return new Response('<html>', { headers: { 'cache-control': 'public, max-age=60' } })
+      })
+      const call = (path: string, init?: RequestInit) =>
+        entry.fetch(
+          new Request(`https://example.test${path}`, init) as Parameters<typeof entry.fetch>[0],
+          {
+            ...env,
+            ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+          } as unknown as Cloudflare.Env,
+          { waitUntil: () => undefined } as unknown as ExecutionContext,
+        )
+      const { enabled, locales, defaultLocale } = templateConfig.i18n
+      const pages = (enabled ? locales : [defaultLocale]).map((locale) =>
+        locale === defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
+      )
+      for (const page of pages)
+        for (const method of ['GET', 'HEAD']) {
+          const response = await call(page, { method })
+          expect([response.status, response.headers.get('cache-control')], page).toEqual([
+            200,
+            'no-store',
+          ])
+        }
+      expect(seen).toHaveLength(2 * pages.length)
+      expect(JSON.stringify(seen)).not.toContain('sk_test_hidden')
+      for (const [path, method] of [
+        ['/', 'GET'],
+        ['/login', 'GET'],
+        ['/app', 'GET'],
+        ['/pricing', 'POST'],
+        ['/pricing/other', 'GET'],
+        ['/api/health', 'GET'],
+        ['/_serverFn/pricing', 'GET'],
+      ] as const)
+        expect((await call(path, { method })).status, `${method} ${path}`).toBe(500)
+      expect(seen).toHaveLength(2 * pages.length)
+    },
+  )
 })

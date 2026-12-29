@@ -550,6 +550,47 @@ test('生产失败提示：没走到迁移不提示；首次上线只提示重�
   }
 })
 
+test('定价页价格检查：全部发布之后单独一个任务，取目标提交的脚本；旧提交没有它时写明跳过', () => {
+  for (const [name, { url }] of Object.entries(RELEASES)) {
+    if (!existsSync(join(WORKFLOWS, name))) continue
+    const { deploy, pricing } = parse(workflow(name)).jobs
+    assert.ok([pricing.needs].flat().includes('deploy'), `${name}：要排在全部程序发布之后`)
+    // 单独重跑这一个任务时不会重新发布，也不用再审批
+    assert.deepEqual(
+      [pricing.if, pricing['continue-on-error'], pricing.environment],
+      [undefined, undefined, undefined],
+      name,
+    )
+    assert.equal(deploy.outputs.url, `\${{ env.${url} }}`, name)
+    assert.match(pricing.steps[0].with.ref, /^\$\{\{ needs\.\w+\.outputs\.sha \}\}$/, name)
+    assert.equal(pricing.steps[0].with['persist-credentials'], false, name)
+    const step = pricing.steps.at(-1)
+    assert.equal(step.env.TARGET_SHA, pricing.steps[0].with.ref, `${name}：要核对线上就是目标提交`)
+    assert.deepEqual([step.if, step['continue-on-error']], [undefined, undefined], name)
+    const root = mkdtempSync(join(tmpdir(), 'pricing-step-'))
+    try {
+      const go = () =>
+        spawnSync('bash', ['-e', '-c', step.run], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, SITE_URL: 'https://s.example', TARGET_SHA: 'target' },
+        })
+      const old = go()
+      assert.equal(old.status, 0, name)
+      assert.match(old.stdout, /::notice::.*跳过/, name)
+      mkdirSync(join(root, 'scripts/deploy'), { recursive: true })
+      writeFileSync(
+        join(root, 'scripts/deploy/check-pricing-html.mjs'),
+        'console.log(...process.argv.slice(2))\nprocess.exitCode = 1\n',
+      )
+      const failed = go()
+      assert.deepEqual([failed.status, failed.stdout.trim()], [1, 'https://s.example target'], name)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
 /** 本仓库脚本的相对 import 闭包 */
 function localImports(entries) {
   const seen = new Set()

@@ -39,7 +39,7 @@ python3 /tmp/releases/<full-main-sha>/release/bundle.py compose-config \
 
 新版完整运行清单为基础/backup/object-storage/replica Compose、代理与外部 S3 override、
 restore/drill与自包含宿主恢复器、三个附加无真值env示例、deploy/init/health入口、初始化防火墙
-脚本、运行时挂载的 `object-storage-init.mjs` 与 `Caddyfile.object-storage`、无真值示例和
+脚本、定价页检查的规则 `pricing-html.mjs`（取自 `scripts/deploy/`）、运行时挂载的 `object-storage-init.mjs` 与 `Caddyfile.object-storage`、无真值示例和
 服务器校验器及README/OPERATIONS。Dockerfile、build.sh、业务源码和镜像内部的备份实现不复制。新增运行文件
 时需审阅更新 `RUNTIME_FILES`；不能改成递归复制整个 deploy 目录。
 
@@ -94,7 +94,7 @@ Docker save 的 config 内容 hash、本地 image ID 与 registry manifest/index
 成功image-set，按同SHA build/verify/config验收。不要自行触发publish workflow。
 
 备份、restore/drill与副本脚本已经交付；第二次正式release已包含完整运行白名单。
-打包器按指定Git SHA自身的受审白名单打包，校验器只接受原17项、恢复版24项或外部S3版25项的确切集合，
+打包器按指定Git SHA自身的受审白名单打包，校验器只接受原17项、恢复版24项、外部S3版25项或含定价页检查的26项的确切集合，
 不接受任意manifest文件名。旧SHA仍使用旧工具和白名单，不将未发布修复冒充该SHA材料。
 B/D ownership、VM全栈恢复和真实服务器验收仍待签收。
 

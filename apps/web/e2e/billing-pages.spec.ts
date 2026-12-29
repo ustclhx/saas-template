@@ -4,7 +4,6 @@ import { capture, grant, hold } from '@saas/credits'
 import { createDb } from '@saas/db'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import templateConfig from '../../../template.config.ts'
-import { isPricingPrerendered } from '../src/features/marketing/prerender.ts'
 import {
   expectPageTitle,
   fixtureDb,
@@ -47,10 +46,9 @@ test('public pricing renders before hydration', async ({ browser, baseURL }) => 
     await page.goto('/pricing')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     const jsonLd = await page.locator('script[type="application/ld+json"]').allTextContents()
-    // 只有加载态时不含金额与套餐报价，并说明为什么没有价格（预渲染产物另由 scripts/check-pricing-html.mjs 检查）；
-    // 保持动态的项目，服务端读到正式目录时金额随 HTML 返回
+    // 服务端读到正式目录时价格随 HTML 返回（有价格的套餐都看得到，由 test/front/built.ts 在构建产物上核对）；
+    // 一直读不到时是加载态：不含金额与套餐报价，并说明为什么没有价格
     const loading = (await pricingArea(page, 'loading').count()) > 0
-    if (isPricingPrerendered(templateConfig)) expect(loading).toBe(true)
     if (loading) {
       // getByText 不匹配 noscript 里的文字
       const noscript = page.locator('noscript p')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""有界 readiness 门；响应原文与驱动异常永不进入发布日志。"""
+"""有界 readiness 门与发布后的定价页检查；响应原文与驱动异常永不进入发布日志。"""
 import datetime
 import json
 import re
@@ -33,7 +33,7 @@ def ready(response, sha):
         return False
 
 
-def public_probe(url, timeout, env=None):
+def curl(url, timeout, env=None, max_bytes=65536):
     parsed = urllib.parse.urlsplit(url)
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('health URL must not contain credentials, query or fragment')
@@ -41,13 +41,18 @@ def public_probe(url, timeout, env=None):
         raise ValueError('public health requires HTTPS; HTTP only for loopback fixtures')
     # curl 默认验证 TLS；每一请求同时受连接与整体期限约束，不跟随重定向。
     result = subprocess.run(['curl', '--silent', '--connect-timeout', str(min(3, timeout)),
-                             '--max-time', str(timeout), '--max-filesize', '65536',
+                             '--max-time', str(timeout), '--max-filesize', str(max_bytes),
                              '--write-out', '\n%{http_code}', url],
                             capture_output=True, timeout=timeout + 1, env=env)
-    if result.returncode or len(result.stdout) > 65540:
-        return {}
+    if result.returncode or len(result.stdout) > max_bytes + 4:
+        return None
     payload, status = result.stdout.rsplit(b'\n', 1)
-    return {'status': int(status), 'body': json.loads(payload)}
+    return int(status), payload
+
+
+def public_probe(url, timeout, env=None):
+    result = curl(url, timeout, env)
+    return {} if result is None else {'status': result[0], 'body': json.loads(result[1])}
 
 
 def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print):
@@ -64,7 +69,7 @@ def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print
             try:
                 results[name] = probe(min(8, remaining))
                 versions[name] = observed_sha(results[name].get('body', {}).get('version'))
-            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
                 results[name] = {}
                 versions[name] = None
         if all(ready(results.get(name, {}), sha) for name in ['web', 'jobs']):
@@ -74,3 +79,78 @@ def wait_health(sha, web_probe, jobs_probe, timeout=360, interval=5, write=print
         time.sleep(min(interval, max(0, deadline - time.monotonic())))
     write(json.dumps({'event': 'selfhost.health.failed', 'target': sha, **versions}))
     return False
+
+
+# 定价页检查：访问与重试在这里，判断 HTML 的规则只有一份（scripts/deploy/pricing-html.mjs，随发布包带上），
+# 由调用方交给 web 容器里的 Node 执行。流程与 scripts/deploy/check-pricing-html.mjs 相同，改一处时两边一起改。
+
+WRONG_VERSION = '线上已是别的版本，要重新发布目标提交'
+
+
+def check_pricing(base_url, sha, inspect, env=None, attempts=10, interval=10, fetch=curl, write=print):
+    """不执行脚本，各语言定价页都要看得到价格；返回问题清单，空清单表示通过或已写明跳过。
+
+    开始和结束各读一次健康接口：线上不是目标提交时只返回 WRONG_VERSION。`inspect` 接收 HTML 与该入口的语言，
+    返回 {}（通过）、{'empty': True} 或 {'problem': 原因}。"""
+    left = attempts
+
+    def settle(visit):
+        nonlocal left
+        while True:
+            try:
+                result = visit()
+            except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
+                result = {'problem': '打不开'}
+            left -= 1
+            if 'problem' not in result or left <= 0:
+                return result
+            time.sleep(interval)
+
+    def health():
+        response = fetch(base_url + '/api/health', 20, env, 65536)
+        if response is None:
+            return {'problem': '打不开'}
+        body = json.loads(response[1])
+        if body.get('version') != sha:
+            return {'wrong': True}
+        pages = body.get('pricing', {}).get('pages')
+        if not isinstance(pages, list) or not all(
+                re.fullmatch(r'/[A-Za-z0-9/-]*', page['path']) and re.fullmatch(r'[A-Za-z0-9-]+', page['lang'])
+                for page in pages):
+            return {'problem': '没有列出定价页地址'}
+        return {'pages': pages}
+
+    def page(path, lang):
+        response = fetch(base_url + path, 20, env, 4 * 1024 * 1024)
+        if response is None:
+            return {'problem': '打不开'}
+        if response[0] != 200:
+            return {'problem': f'返回 {response[0]}'}
+        return inspect(response[1], lang)
+
+    start = settle(health)
+    if 'wrong' in start:
+        return [WRONG_VERSION]
+    if 'problem' in start:
+        return ['/api/health：' + start['problem']]
+    results = {}
+    for entry in start['pages']:
+        left = max(left, 1)
+        results[entry['path']] = settle(lambda entry=entry: page(entry['path'], entry['lang']))
+    left = max(left, 3)
+    end = settle(health)
+    if 'wrong' in end:
+        return [WRONG_VERSION]
+    problems = [f"{path}：{result['problem']}" for path, result in results.items() if 'problem' in result]
+    if 'problem' in end:
+        problems.append('/api/health：' + end['problem'])
+    empty = [path for path, result in results.items() if result.get('empty')]
+    if not problems and len(empty) == len(results):
+        reason = '正式目录里还没有带价格的公开套餐' if results else '健康接口说明没有定价页（关闭了计费或营销页）'
+        write(json.dumps({'event': 'selfhost.pricing.skipped', 'reason': reason}, ensure_ascii=False))
+        return []
+    if len(empty) < len(results):
+        problems += [f'{path}：目录是空的，别的语言有价格' for path in empty]
+    if not problems:
+        write(json.dumps({'event': 'selfhost.pricing.ready'}))
+    return problems

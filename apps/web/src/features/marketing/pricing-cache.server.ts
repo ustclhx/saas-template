@@ -13,14 +13,26 @@ import { readPricingCatalog } from './pricing-read.ts'
 export const PRICING_CACHE_KEY = 'pricing:catalog:v1'
 const MEMORY_TTL_MS = 60_000
 const CACHE_TIMEOUT_MS = 500
-export const CATALOG_REFRESH_MS = 5 * 60_000
+/**
+ * 目录读库满这么久后，下一次访问才在后台重读。定价页由服务端渲染，爬虫每次访问都可能触发重读：
+ * 间隔要远大于数据库的缩容等待（平台默认 5 分钟），否则爬虫会让数据库一直醒着（production-neon §4）。
+ * 后台保存套餐会立即刷新，不受它影响；用脚本直接改库的，到后台保存一次即可，否则满这么久后由下一次访问触发刷新。
+ */
+export const CATALOG_REFRESH_MS = 60 * 60_000
+/**
+ * 本实例还没有任何正式目录时，一次取目录最多等这么久（从开始取目录算起，含读共享缓存）：等到了，价格随 HTML 返回，
+ * 不执行脚本的爬虫也看得到；等不到就给加载态，读库继续在后台完成并写缓存。手上有目录（哪怕较旧）时从不等。
+ */
+export const CATALOG_WAIT_MS = 3000
+/** 等待时隔这么久看一次目录到了没有。不等别的请求的 Promise：Workers 不允许跨请求共用 I/O */
+const WAIT_STEP_MS = 25
 /** 后台刷新失败后，同一实例至少隔这么久才再查库（冷库、数据库不可达时不按请求频率唤醒数据库） */
 export const REFRESH_RETRY_MS = 60_000
 /**
  * 管理员保存后，再隔这么久从业务库重读一次并写入（确认写），纠正保存前已经开始、保存后才写回的旧刷新。
- * 旧刷新从开始读库到发出共享写入最多：读库截止 3 秒（PRICING_READ_TIMEOUT_MS，超时的结果作废）
- * + 读共享副本截止 0.5 秒；共享写入只发一次、不重放（`retry: false`），本实例最多再等 0.5 秒，合计 4 秒。
- * 余下约 6 秒留给已发出的那次写入在存储端完成。Workers 的 waitUntil 在响应后还能运行 30 秒
+ * 旧刷新从开始读库到发出共享写入最多：读库截止 5 秒（PRICING_READ_TIMEOUT_MS，超时的结果作废）
+ * + 读共享副本截止 0.5 秒；共享写入只发一次、不重放（`retry: false`），本实例最多再等 0.5 秒，合计 6 秒。
+ * 余下约 4 秒留给已发出的那次写入在存储端完成。Workers 的 waitUntil 在响应后还能运行 30 秒
  * （https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil ，2026-12-13 核对），10 秒在其内；
  * Node 自托管的后台任务没有时限，停机排空时最多等 30 秒（@saas/platform/node createNodeBackgroundTasks）。
  */
@@ -97,6 +109,7 @@ export function createPricingCache(
   let local: PricingCacheEntry | undefined
   let expiresAt = 0
   let refreshing = false
+  let refreshStartedAt = 0
   let retryAt = 0
 
   /** 读库一次并与共享副本比较；共享副本不比这次读取新时写一次共享缓存。 */
@@ -153,8 +166,20 @@ export function createPricingCache(
   }
 
   /**
-   * 返回当前最新的目录；没有任何目录时返回 `snapshot`。`refresh: false`（水合后的快重读）只查内存与共享缓存，
-   * 不调度读库。没有目录时不占用内存有效期，下一次请求仍会读共享缓存，另一实例写好的目录随时可见。
+   * 等正在进行的读库给出第一份目录。并发请求等的是同一次读库；截止时间也不晚于那次读库开始后 CATALOG_WAIT_MS，
+   * 所以读库一直挂着时，后来的请求不会各自再等满一轮。
+   */
+  async function waitForCatalog(requested: number) {
+    const deadline = Math.min(requested, refreshStartedAt) + CATALOG_WAIT_MS
+    for (let left = deadline - now(); !local && refreshing && left > 0; left = deadline - now())
+      await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_STEP_MS, left)))
+  }
+
+  /**
+   * 返回当前最新的目录。本实例没有任何目录、共享缓存也没有或读不到时，等正在进行的读库（最多 CATALOG_WAIT_MS），
+   * 仍没有才返回 `snapshot`；读库失败后的 REFRESH_RETRY_MS 内不读库，也就不等。
+   * `refresh: false`（水合后的快重读）只查内存与共享缓存，不调度读库也不等。
+   * 没有目录时不占用内存有效期，下一次请求仍会读共享缓存，另一实例写好的目录随时可见。
    */
   async function read(
     runtime: PricingCacheRuntime,
@@ -162,6 +187,7 @@ export function createPricingCache(
     { refresh: mayRefresh = true }: { refresh?: boolean } = {},
   ): Promise<PricingCatalog> {
     if (local && now() < expiresAt) return local.catalog
+    const requested = now()
     const shared = await readShared(runtime.cache)
     local = newer(local, shared ?? undefined)
     const time = now()
@@ -173,12 +199,14 @@ export function createPricingCache(
         : Math.min(time + MEMORY_TTL_MS, local.fetchedAt + CATALOG_REFRESH_MS)
     if (mayRefresh && due && !refreshing && time >= retryAt && runtime.background) {
       refreshing = true
+      refreshStartedAt = time
       runtime.background.waitUntil(
         refresh(runtime.cache, (started) => readCatalog(runtime.db, started)).finally(() => {
           refreshing = false
         }),
       )
     }
+    if (mayRefresh && !local) await waitForCatalog(requested)
     return local?.catalog ?? snapshot
   }
 

@@ -131,12 +131,12 @@
 - `Selfhost images` 与 `Selfhost disabled features`（后者只有模板仓库有，生成器会删掉）在 PR 上只随合并前整套检查运行，与 CI 的「可以合并」规则相同（§2）：
   打这个标签（且改动命中路径表）时跑，之后同一 PR 的每次推送都带着标签，继续跑；没有该标签的推送里 job 被 `if` 跳过（显示为 skipped，不计分钟）；
   其他标签的事件同样跳过，并按 `run_id` 单独分组，不取消正在跑的运行。main push 按路径、标签与手动触发不受影响。
-  所以 PR 上镜像或功能裁剪坏了，最晚在打标签时发现；`Selfhost deployment gates`（只读 `deploy/selfhost/**`，约 1 分钟）仍按路径在每次推送上跑。
+  所以 PR 上镜像或功能裁剪坏了，最晚在打标签时发现；`Selfhost deployment gates`（读 `deploy/selfhost/**` 与 `scripts/deploy/pricing-html.mjs`，约 1 分钟）仍按路径在每次推送上跑。
   - `Selfhost images`：selfhost 材料、本 workflow、依赖清单（决定 `pnpm deploy --prod` 闭包与原生 sharp）、initdb、镜像内的 Node 构建入口（含两种构建共用的 `vite-shared.ts` 与直接引入的构建脚本，不含测试文件）与插件生成、`template.config.ts`；
     应用源码本身由 CI 的 `node-build` 覆盖（§2：PR 上随这张路径表，main push 一律跑）。发布调用（`selfhost-publish.yml` 经 `workflow_call`）总是构建。
   - `Selfhost disabled features`（模板专用）：模板配置、`packages/config`、生成器及其导入的脚本、该测试自身与浏览器夹具、selfhost 材料、
     用到的共用步骤（`setup-workspace`、`install-chromium`）、锁文件与依赖清单。
-  - `Selfhost deployment gates`：`deploy/selfhost/**` 与本 workflow（测试只读这个目录）。
+  - `Selfhost deployment gates`：`deploy/selfhost/**`、`scripts/deploy/pricing-html.mjs`（定价页检查的规则，随发布包带上、在 web 容器里运行，测试也直接用它）与本 workflow。
   - `scripts/ci/workflows.test.mjs` 核对路径表覆盖这些任务直接读取的文件：生成器与验收脚本的 import 闭包、Node 构建入口直接引入的构建脚本、用到的本地 action 及其嵌套引用、
     模板开关与依赖清单，且纯文档改动不触发。增减任务读取的文件时同步路径表与该测试。
 - 发版后标签运行失败时，按发版闸门处理：修复并发补丁版本，衍生项目先不要同步该版本。
@@ -257,6 +257,7 @@
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
 - 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与三个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
   - 顺序：核对数据库已应用的迁移 → 解析资源（创建前核对域名归属、旧网站会不会断开、第三方登录的密钥名称）→ `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
+  - 定价页的价格由最后单独的 `pricing` 任务检查（`scripts/deploy/check-pricing-html.mjs`）：排在迁移、全部程序发布与冒烟之后，失败时网站已经发布、不会自动退回，也不影响再发布旧版本；修好后只重跑这个任务。它带上目标提交，开始和结束各读一次 `/api/health`，前置与主 Worker 任一不是目标提交就失败，这时重跑没有用，要重新发布目标提交。目标提交没有这个脚本时写明跳过。
   - 主 Worker 与前置谁先由 `deploy-web.mjs` 按域名归属决定，它自己等每一步健康；工作流里不另写部署 web 或等待健康的步骤。目标提交没有前置时只部署 web。计数 Worker 总在最前面部署（主 Worker 绑定的 Worker 不存在时 Cloudflare 拒绝部署）；目标提交没有它的配置时跳过，线上的留着不动。
   - 脚本取自发布工具的检出，以 `--root` 指向目标提交。`scripts/deploy/release-workflow.test.mjs` 把工作流里的命令取出来，用替身实跑两种顺序、退回旧提交与失败即停。
   - 每次发布在改动任何东西之前运行 `check-rollback.mjs`（带预发的项目，预发也一样）：只读查询数据库已应用的迁移，判断目标提交能不能配合。它不读健康接口（[生产发布 runbook](runbooks/production-neon.md)「回滚」）。

@@ -14,7 +14,7 @@ const base = {
 }
 const config = defineTemplateConfig({ ...base, auth: { oauth: ['google'] } })
 // 固定规则：不随项目自己的预渲染选择变化
-const rules: PrerenderRules = { prefixes: [], pricingPages: [], authPages: undefined }
+const rules: PrerenderRules = { prefixes: [], authPages: undefined }
 
 /** 与构建产物里的写法相同（TanStack Start 1.168 的水合数据） */
 const page = ({ oauth = '$R[17]=["google"]', key = `"${KEY}"`, extra = '' } = {}) =>
