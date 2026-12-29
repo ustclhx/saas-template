@@ -2,7 +2,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -552,3 +552,60 @@ for (const terminate of [false, true]) {
     expect(upstreamCanceled).toBe(0)
   })
 }
+
+it.skipIf(!templateConfig.plugins.studio)(
+  'keeps the status and code of business errors thrown by runtime resources',
+  async () => {
+    // 经本机转发连接缓存，断开后只影响这个进程
+    const { hostname, port } = new URL(valkeyUrl)
+    const sockets = new Set<Socket>()
+    const proxy = createTcpServer((client) => {
+      const target = connect(Number(port || 6379), hostname)
+      for (const socket of [client, target]) {
+        sockets.add(socket)
+        socket.on('error', () => {})
+      }
+      client.pipe(target).pipe(client)
+    }).listen(0, '127.0.0.1')
+    await once(proxy, 'listening')
+    const cache = new URL(valkeyUrl)
+    cache.hostname = '127.0.0.1'
+    cache.port = String((proxy.address() as AddressInfo).port)
+    const web = spawn(process.execPath, ['.output/server/index.mjs'], {
+      cwd: root,
+      env: { ...productionEnv, VALKEY_URL: cache.href },
+      stdio: 'ignore',
+    })
+    const exited = once(web, 'exit')
+    const report = async () => {
+      const response = await fetch(`${base}/api/studio/reports`, {
+        method: 'POST',
+        headers: { origin: appUrl, 'content-type': 'application/json' },
+        body: '{}',
+      })
+      return { status: response.status, body: await response.json() }
+    }
+    try {
+      await vi.waitFor(
+        async () => {
+          if (web.exitCode !== null) throw new Error('Production web exited before listen')
+          expect((await fetch(`${base}/internal/live`)).status).toBe(200)
+        },
+        { timeout: 8000 },
+      )
+      expect(await report()).toMatchObject({
+        status: 400,
+        body: { error: { code: 'INVALID_INPUT' } },
+      })
+      proxy.close()
+      for (const socket of sockets) socket.destroy()
+      expect(await report()).toEqual({
+        status: 503,
+        body: { error: { code: 'CACHE_UNAVAILABLE', message: 'Cache is unavailable' } },
+      })
+    } finally {
+      web.kill('SIGTERM')
+      await exited
+    }
+  },
+)

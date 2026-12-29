@@ -13,7 +13,7 @@ export type NodeWebObserver = Omit<
   ): void
 }
 
-/** AppError 的 instanceof 必须在产生错误的 bundle 内检查，跨 bundle 只传受信任摘要。 */
+/** bootstrap 单独打包，有自己的一份 AppError；在应用这边识别错误，跨过去只传受信任摘要。 */
 export function captureNodeError(
   observer: Pick<NodeWebObserver, 'captureError'>,
   error: unknown,
@@ -26,7 +26,7 @@ export function captureNodeError(
   )
 }
 
-/** bootstrap、Nitro、Start 各有 log ALS；调用点显式传身份快照，不在全局保存身份。 */
+/** bootstrap 与应用各有 log ALS；调用点显式传身份快照，不在全局保存身份。 */
 export function bridgeNodeObserver(
   observer: Awaited<ReturnType<typeof initializeNodeObservability>>,
 ): NodeWebObserver {
