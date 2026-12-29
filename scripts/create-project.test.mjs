@@ -304,40 +304,65 @@ generatorTest('官方主页属于各项目自己：从填过的项目生成时�
   assert.doesNotMatch(config, /github\.com\/fixture/)
 })
 
-generatorTest('来源项目登记的上线核对文字不带进新项目', async (t) => {
-  const f = await fixture(t)
-  const path = 'apps/web/scripts/geo-facts.project.mjs'
-  await f.file(
-    path,
-    "/** 说明 */\nexport const PROJECT_GEO_FACTS = {\n  '/': ['old {site}'],\n  '/plans': ['$19'],\n}\n",
-  )
-  assert.equal(
-    await readFile(join((await createProject(f.input, f.source)).target, path), 'utf8'),
-    '/** 说明 */\nexport const PROJECT_GEO_FACTS = {}\n',
-  )
-})
+const GEO_FACTS = 'apps/web/scripts/geo-facts.project.mjs'
+const PRICING_PREVIEW = 'apps/web/src/features/marketing/pricing-preview.project.ts'
+const repoFile = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
 
-generatorTest('来源项目的预告价格不带进新项目：开关关掉，内容清空', async (t) => {
+generatorTest('来源项目登记的上线文字与预告价格不带进新项目，写在导出上方的也不留', async (t) => {
   const f = await fixture(t)
-  const path = 'apps/web/src/features/marketing/pricing-preview.project.ts'
   await f.file(
-    path,
-    '/** 说明 */\nexport const PROJECT_PRICING_PREVIEW: PricingPreview | null = {\n  plans: [{ price: { month: 1900 } }],\n}\n',
+    GEO_FACTS,
+    "const plans = ['$1234']\nexport const PROJECT_GEO_FACTS = {\n  '/plans': plans,\n}\n",
   )
-  const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')
   await f.file(
-    'template.config.ts',
-    config.replace(
-      'defineTemplateConfig({',
-      'defineTemplateConfig({\n  marketing: { enabled: true, pricingPreview: true },',
-    ),
+    PRICING_PREVIEW,
+    "const projectPlan = { price: { month: 123456 } }\nexport const PROJECT_PRICING_PREVIEW = { currency: 'usd', plans: [projectPlan] }\n",
   )
   const { target } = await createProject(f.input, f.source)
-  assert.equal(
-    await readFile(join(target, path), 'utf8'),
-    '/** 说明 */\nexport const PROJECT_PRICING_PREVIEW: PricingPreview | null = null\n',
-  )
-  assert.match(await readFile(join(target, 'template.config.ts'), 'utf8'), /pricingPreview: false/)
+  for (const [path, blank] of [
+    [GEO_FACTS, 'export const PROJECT_GEO_FACTS = {}\n'],
+    [PRICING_PREVIEW, 'export const PROJECT_PRICING_PREVIEW: PricingPreview | null = null\n'],
+  ]) {
+    const written = await readFile(join(target, path), 'utf8')
+    assert.ok(written.endsWith(`\n${blank}`), path)
+    assert.doesNotMatch(written, /1234/, path)
+    // 衍生项目里这两个文件写着自己的内容，只在模板里核对
+    if (!existsSync(new URL('../.template-base.json', import.meta.url)))
+      assert.equal(
+        written,
+        await repoFile(path),
+        `${path} 与 create-project.mjs 的 BLANK_PROJECT_FILES 要一起改`,
+      )
+  }
+})
+
+generatorTest('来源项目打开的预告开关不带进新项目，不论属性怎么写', async (t) => {
+  for (const [index, preview] of [
+    'pricingPreview: true',
+    "'pricingPreview': true",
+    '"pricingPreview"  :\n    true',
+    '/* pricingPreview: true */ pricingPreview : true',
+  ].entries()) {
+    const f = await fixture(t)
+    const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')
+    await f.file(
+      'template.config.ts',
+      config.replace(
+        'defineTemplateConfig({',
+        `defineTemplateConfig({\n  marketing: { enabled: true, ${preview}, stats: { items: [] } },`,
+      ),
+    )
+    const { target } = await createProject(
+      { ...f.input, output: join(f.dir, `preview-${index}`) },
+      f.source,
+    )
+    const written = await readFile(join(target, 'template.config.ts'), 'utf8')
+    assert.match(
+      written.replace(/\/\*.*?\*\//g, ''),
+      /pricingPreview['"]?\s*:\s*false,\s*stats:/,
+      preview,
+    )
+  }
 })
 
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {

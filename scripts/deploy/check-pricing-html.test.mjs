@@ -72,6 +72,7 @@ test('报价要连同币种出现在页面文字里：脚本里的、裸数字�
     '<p>$19,500</p>',
     '<p>$19.50</p>',
     '<p>1$19</p>',
+    '<title>$19</title>',
   ])
     assert.match(
       inspectPricingHtml(page(body + offers([['19.00']]))).problem ?? '通过了',
@@ -267,6 +268,12 @@ test('预告价格：金额都看得见才通过，出现购买入口、去结�
   assert.deepEqual(inspect(previewPage(amounts), 'en', true), {})
   const problem = (html) => inspect(html, 'en', true).problem ?? '通过了'
   assert.match(problem(previewPage('<p>$19</p>')), /看不到这些预告价格：USD 190\.00/)
+  // 标题栏、套餐区外与区内隐藏的文字都不算
+  assert.match(
+    problem(previewPage('', { rest: amounts }).replace('<body>', '<title>$19 $190</title><body>')),
+    /看不到这些预告价格：USD 19\.00、USD 190\.00/,
+  )
+  assert.match(problem(previewPage(`<div hidden>${amounts}</div>`)), /看不到这些预告价格/)
   assert.match(problem(previewPage(amounts, { amounts: '' })), /没有金额/)
   for (const entry of ['<button>Buy</button>', '<a href="/app">Start</a>', '<form></form>'])
     assert.match(problem(previewPage(`${amounts}${entry}`)), /套餐区里有链接或按钮/, entry)
@@ -285,6 +292,15 @@ test('预告价格：金额都看得见才通过，出现购买入口、去结�
       /去结账的链接/,
       href,
     )
+  for (const form of [
+    '<form action="/checkout"><button>Buy</button></form>',
+    '<form action="/search"><button formaction="/zh/app/team/billing">Buy</button></form>',
+    '<form><input type="submit" formaction="https://buy.stripe.com/1"></form>',
+  ])
+    assert.match(problem(previewPage(amounts, { rest: form })), /提交到结账地址/, form)
+  // 站内搜索、订阅邮件这类表单不是购买入口
+  const search = '<form action="/search"><button>Go</button></form>'
+  assert.deepEqual(inspect(previewPage(amounts, { rest: search }), 'en', true), {})
   for (const data of [
     { '@type': 'Product', name: 'Pro' },
     { '@graph': [{ '@type': ['https://schema.org/Offer'], price: '19' }] },

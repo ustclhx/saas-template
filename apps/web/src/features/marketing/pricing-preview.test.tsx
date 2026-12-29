@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { inspectPricingHtml } from '../../../../../scripts/deploy/pricing-html.mjs'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
-import type { PricingPreview } from './pricing-preview.ts'
+import type { PricingPreview, PricingPreviewPrice } from './pricing-preview.ts'
 
 const state = vi.hoisted(() => ({ marketing: { pricingPreview: true } }))
 vi.mock('../../server/template-config.ts', async (original) => {
@@ -145,8 +145,17 @@ describe('只读的预告价格', () => {
     })
     expect(check(preview)).not.toThrow()
     expect(check(null)).toThrow(/还没有内容/)
-    expect(check({ ...plan({}), currency: 'jpy' })).toThrow(/币种 jpy/)
+    expect(check({ ...plan({}), currency: 'jpy' })).toThrow(/币种 jpy 用不了/)
+    expect(check({ ...plan({}), currency: 'zzz' })).toThrow(/币种 zzz 不存在/)
+    expect(check({ ...plan({}), currency: 'zar' })).not.toThrow()
     expect(check(plan({ name: { en: 'Pro' } }))).toThrow(/第 1 项缺少这些语言的文字：zh/)
     expect(check(plan({ price: { month: 19.5 } }))).toThrow(/第 1 项金额/)
+    // @ts-expect-error 一次性价格与按月、按年混写，类型上就写不出来
+    const mixed: PricingPreviewPrice = { once: 1900, month: 3800 }
+    expect(check(plan({ price: mixed }))).toThrow(/第 1 项同时写了 once 和 month/)
+    const [first] = plan({}).plans
+    const named = (name: object) => ({ currency: 'usd', plans: [first, { ...first, name }] })
+    expect(check(named({ en: 'Team', zh: 'Pro' }))).toThrow(/第 2 项与第 1 项在 zh 里重名「Pro」/)
+    expect(check(named({ en: 'Team', zh: '团队版' }))).not.toThrow()
   })
 })

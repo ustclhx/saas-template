@@ -63,7 +63,8 @@ function PreviewCard({ plan, currency }: { plan: PricingPreviewPlan; currency: s
 function priceLines(price: PricingPreviewPlan['price'], format: (amount: number) => string) {
   if (previewAmounts(price).every((amount) => amount === 0))
     return { amount: format(0), note: '\u00a0' }
-  if ('once' in price) return { amount: format(price.once), note: m.pricing_preview_note_once() }
+  if (price.once !== undefined)
+    return { amount: format(price.once), note: m.pricing_preview_note_once() }
   if (price.month === undefined)
     return {
       amount: format(price.year),

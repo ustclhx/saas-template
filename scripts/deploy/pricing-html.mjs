@@ -4,6 +4,7 @@
  * （deploy/selfhost/health.py，随发布包一起带上），两种部署用的是同一份规则。
  *
  * 边界：只核对本模板自己渲染的定价页，不解析样式表、不执行脚本，也不判断金额摆得对不对。
+ * 没写地址的普通按钮点了会做什么，静态 HTML 里看不出来：套餐区里一律不许有，区外不判断。
  * 用样式类藏起来的文字、同一块里不相干的行内文字凑成的金额都认不出来；页面长什么样由构建产物用例与浏览器用例负责。
  */
 
@@ -29,6 +30,15 @@ const hidden = (found) =>
   /(?:^|;)\s*display\s*:\s*none\b/i.test(found.get('style') ?? '')
 
 const VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/i
+/** 逐个标签走过去，`depth` 大于 0 就是在套餐区里（区里还没关上的 section 层数） */
+const areaDepth = () => ({
+  depth: 0,
+  pass(close, name, rest) {
+    if (name.toLowerCase() !== 'section') return
+    if (this.depth > 0 || (!close && attributes(rest).has('data-pricing-state')))
+      this.depth += close ? -1 : 1
+  },
+})
 /** 行内元素：里面的文字与前后同属一块；其他元素都另起一块 */
 const INLINE =
   /^(?:a|abbr|b|bdi|bdo|code|data|del|em|font|i|ins|mark|s|small|span|strong|sub|sup|time|u|wbr)$/i
@@ -36,20 +46,22 @@ const INLINE =
 const BLOCK = '\u0001'
 
 /**
- * 页面上看得见的文字：去掉脚本、样式、注释与隐藏的节点。行内标签处换行，相邻元素里的数字不会连成一个；
- * 其他标签处用 BLOCK 断开。
+ * 页面上看得见的文字：去掉脚本、样式、标题栏文字、注释与隐藏的节点。行内标签处换行，相邻元素里的数字
+ * 不会连成一个；其他标签处用 BLOCK 断开。`inArea` 只取套餐区（带 data-pricing-state 的 section）里的。
  */
-function visibleText(html) {
+function visibleText(html, inArea = false) {
   const source = html
-    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n')
+    .replace(/<(script|style|noscript|template|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '\n')
     .replace(/<!--[\s\S]*?-->/g, '')
   let text = ''
   let end = 0
   /** 正在跳过的隐藏元素与同名嵌套层数 */
   let skipped
+  const area = areaDepth()
+  const wanted = () => !skipped && (!inArea || area.depth > 0)
   for (const match of source.matchAll(TAG)) {
     const [whole, close, name, rest] = match
-    if (!skipped) text += source.slice(end, match.index) + (INLINE.test(name) ? '\n' : BLOCK)
+    if (wanted()) text += source.slice(end, match.index) + (INLINE.test(name) ? '\n' : BLOCK)
     end = match.index + whole.length
     if (VOID.test(name)) continue
     if (skipped) {
@@ -58,8 +70,9 @@ function visibleText(html) {
       if (skipped.depth === 0) skipped = undefined
     } else if (!close && !(name === 'svg' && rest.endsWith('/')) && hidden(attributes(rest)))
       skipped = { name: name.toLowerCase(), depth: 1 }
+    else area.pass(close, name, rest)
   }
-  if (!skipped) text += source.slice(end)
+  if (wanted()) text += source.slice(end)
   return text
     .replace(/&(?:nbsp|#160|#xa0);/gi, ' ')
     .replace(/&(?:quot|#34|#x22);/gi, '"')
@@ -161,8 +174,8 @@ function amountPattern({ price, currency }, lang) {
 }
 
 /** 每笔金额都要连同币种出现在同一块看得见的文字里；金额相同的几笔，页面上也要出现几次 */
-function missingAmounts(html, lang, offers) {
-  const text = normalize(visibleText(html))
+function missingAmounts(html, lang, offers, inArea = false) {
+  const text = normalize(visibleText(html, inArea))
   const wanted = new Map()
   for (const offer of offers) {
     const key = `${offer.currency} ${offer.price}`
@@ -212,28 +225,29 @@ const checkoutLink = (href) => {
 }
 
 /**
- * 没开收费的页面上不该有的东西：套餐区（带 data-pricing-state 的 section）里的链接、按钮与表单，
- * 任何地方去结账的链接，以及 Product / Offer 结构化数据（写了等于告诉搜索引擎现在能买）。没有就是空数组。
+ * 没开收费的页面上不该有的东西：套餐区里的链接、按钮与表单，任何地方去结账的链接、
+ * 提交到结账地址的表单与按钮，以及 Product / Offer 结构化数据（写了等于告诉搜索引擎现在能买）。没有就是空数组。
  */
-export function purchaseSignals(html) {
+function purchaseSignals(html) {
   const found = new Set()
-  /** 套餐区里还没关上的 section 层数 */
-  let depth = 0
+  const area = areaDepth()
   for (const [, close, tag, rest] of markup(html).matchAll(TAG)) {
     const name = tag.toLowerCase()
     const own = attributes(rest)
-    if (name === 'section' && (depth > 0 || (!close && own.has('data-pricing-state'))))
-      depth += close ? -1 : 1
+    area.pass(close, name, rest)
     if (close) continue
-    if (depth > 0 && /^(?:a|button|form|input|select)$/.test(name))
+    if (area.depth > 0 && /^(?:a|button|form|input|select)$/.test(name))
       found.add('套餐区里有链接或按钮，没开收费时不能有购买入口')
     if (name === 'a' && checkoutLink(own.get('href') ?? '')) found.add('页面上有去结账的链接')
+    const submit = own.get(name === 'form' ? 'action' : 'formaction')
+    if (/^(?:form|button|input)$/.test(name) && checkoutLink(submit ?? ''))
+      found.add('页面上有提交到结账地址的表单或按钮')
   }
   if (hasOfferData(html)) found.add('结构化数据里有商品或报价（Product / Offer），没开收费时不能写')
   return [...found]
 }
 
-/** 预告价格页：`data-pricing-amounts` 列出的金额都看得见，没有任何能买的入口与报价 */
+/** 预告价格页：`data-pricing-amounts` 列出的金额在套餐区里都看得见，没有任何能买的入口与报价 */
 function inspectPreview(html, lang, area) {
   const amounts = (area.get('data-pricing-amounts') ?? '')
     .split(',')
@@ -244,8 +258,8 @@ function inspectPreview(html, lang, area) {
     })
   if (amounts.length === 0) return { problem: '预告价格表里没有金额' }
   const problems = purchaseSignals(html)
-  const missing = missingAmounts(html, lang, amounts)
-  if (missing.length > 0) problems.push(`页面文字里看不到这些预告价格：${missing.join('、')}`)
+  const missing = missingAmounts(html, lang, amounts, true)
+  if (missing.length > 0) problems.push(`套餐区里看不到这些预告价格：${missing.join('、')}`)
   return problems.length > 0 ? { problem: problems.join('；') } : {}
 }
 
@@ -258,7 +272,7 @@ export function inspectPricingHtml(html, lang, preview = false) {
   const actual = tags(html, 'html')[0]?.get('lang') ?? ''
   if (actual.toLowerCase() !== lang.toLowerCase())
     return { problem: `页面语言是 ${actual || '空的'}，这个入口应该是 ${lang}` }
-  const area = tags(html, 'section').find((found) => found.has('data-pricing-state'))
+  const area = tags(markup(html), 'section').find((found) => found.has('data-pricing-state'))
   if (!area) return { problem: '页面里没有套餐区' }
   const previewing = area.get('data-pricing-state') === 'preview'
   if (previewing !== preview)

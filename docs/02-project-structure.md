@@ -137,7 +137,7 @@ ID 不存在由中间件守卫接住框架查函数时的抛错，并记 `http.s
 默认 `both`。目录到达前（加载中、读取失败）的标题按它显示，与实际套餐不一致时服务端记 `pricing.kind_mismatch` 警告。
 
 **没开收费时的预告价格** `apps/web/src/features/marketing/pricing-preview.project.ts`：`PROJECT_PRICING_PREVIEW` 写本产品打算收的价格，默认 `null`。
-关闭计费又打开 `marketing.pricingPreview` 时由 `/pricing` 只读显示，不查数据库、不接支付，只有定价页加载它；打开开关却没填、缺语言或金额不对时，开发与构建都会停下。从衍生项目生成新项目时清空并关掉开关。
+关闭计费又打开 `marketing.pricingPreview` 时由 `/pricing` 只读显示，不查数据库、不接支付，只有定价页加载它；打开开关却没填、缺语言、套餐重名、金额或币种不对时，开发与构建都会停下。从衍生项目生成新项目时清空并关掉开关。
 
 **上线检查的必含文字** `apps/web/scripts/geo-facts.project.mjs`：`PROJECT_GEO_FACTS` 按页面登记不执行脚本也必须读到的文字（产品定位、关键数字、价格等），
 默认空；`check:geo` 按它核对，留空时检查不通过，多站点可按域名分开登记，见 [上线卡点 §1](runbooks/launch-gate.md#1-爬虫与搜索全链路)。从衍生项目生成新项目时清空。

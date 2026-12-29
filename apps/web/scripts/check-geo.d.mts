@@ -31,6 +31,8 @@ export function pageProblems(
   options?: {
     readonly facts?: readonly string[]
     readonly pricing?: 'live' | 'preview' | undefined
+    /** 预告页必填：这个入口应有的语言 */
+    readonly lang?: string | undefined
   },
 ): string[]
 
@@ -39,7 +41,7 @@ export interface GeoPlan {
   readonly pages: readonly string[]
   /** 定价页的模式；没有公开定价页时为 null */
   readonly pricing: 'live' | 'preview' | null
-  readonly pricingPaths: readonly string[]
+  readonly pricingPages: readonly { readonly path: string; readonly lang: string }[]
   readonly facts: Readonly<Record<string, readonly string[]>>
   readonly privatePaths: readonly string[]
   readonly sharePaths: readonly string[]

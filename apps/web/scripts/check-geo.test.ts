@@ -220,20 +220,24 @@ describe('页面源码', () => {
       expect(priced(node), JSON.stringify(node)).toEqual([])
   })
 
-  it('预告价格页要看得见金额，不要求报价，也不能有购买入口和报价', () => {
-    const area = (body: string) => `<section data-pricing-state="preview">${body}</section>`
-    const page = { '@type': 'WebPage' }
-    const check = (source: string) => pageProblems(source, { pricing: 'preview' })
-    expect(check(html(area('<p>$19</p>'), page))).toEqual([])
-    expect(check(html(area('<p>Soon</p>'), page))).toEqual([
-      expect.stringContaining('看不到任何金额'),
+  it('预告价格页与发布后检查用同一套规则：模式、语言、每一笔金额和购买入口', () => {
+    const check = (body: string, { amounts = 'USD 19.00', state = 'preview', lang = 'en' } = {}) =>
+      pageProblems(
+        html(
+          `<section data-pricing-state="${state}" data-pricing-amounts="${amounts}">${body}</section>`,
+        ).replace('<html>', `<html lang="${lang}">`),
+        { pricing: 'preview', lang: 'en' },
+      )
+    expect(check('<p>$19</p>')).toEqual([])
+    expect(check('<p>ZAR 19</p>', { amounts: 'ZAR 19.00' })).toEqual([])
+    expect(check('<p>$19</p>', { state: 'ready' })).toEqual([
+      expect.stringContaining('收费的定价页'),
     ])
-    expect(check(html(area('<p>$19</p><a href="/app">Go</a>'), page))).toEqual([
-      expect.stringContaining('购买入口'),
+    expect(check('<p>$19</p>', { lang: 'zh' })).toEqual([expect.stringContaining('页面语言')])
+    expect(check('<p>$19</p>', { amounts: 'USD 19.00,USD 190.00' })).toEqual([
+      expect.stringContaining('USD 190.00'),
     ])
-    expect(check(html(area('<p>$19</p>'), { '@type': 'Offer', price: '19' }))).toEqual([
-      expect.stringContaining('Offer'),
-    ])
+    expect(check('<p>$19</p><a href="/app">Go</a>')).toEqual([expect.stringContaining('购买入口')])
   })
 
   it('报价写成 1e999 这类超出范围的数字不算金额', () => {
@@ -292,9 +296,12 @@ describe('检查范围', () => {
       },
       projectFacts,
     })
-    expect([preview.pricing, preview.pricingPaths]).toEqual([
+    expect([preview.pricing, preview.pricingPages]).toEqual([
       'preview',
-      ['/pricing', '/zh/pricing'],
+      [
+        { path: '/pricing', lang: 'en' },
+        { path: '/zh/pricing', lang: 'zh' },
+      ],
     ])
   })
 
@@ -328,6 +335,16 @@ describe('检查范围', () => {
     expect(plan(origin).facts).toEqual({ '/': ['Resize'], '/compare': ['Strengths'] })
     expect(plan('https://zh.example').facts).toEqual({ '/': ['改尺寸'] })
     expect(plan('http://zh.test:4173').pages).toEqual(['/', '/pricing'])
+    expect(plan('http://zh.test:4173').pricingPages).toEqual([{ path: '/pricing', lang: 'zh' }])
+    // 临时指定文字与定价页地址时，语言仍按这个域名认
+    const adhoc = geoPlan({
+      baseUrl: 'https://zh.example',
+      required: ['/=改尺寸'],
+      pricing: ['/pricing', '/en/pricing'],
+      config: multi,
+      projectFacts: {},
+    })
+    expect(adhoc.pricingPages.map(({ lang }) => lang)).toEqual(['zh', 'en'])
     expect(plan('https://fr.example').facts).toEqual({ '/': ['shared'] })
     // 每个站点都核对全部语言前缀下的私有路径
     expect(plan('https://zh.example').privatePaths).toEqual(expect.arrayContaining(['/en/app']))
