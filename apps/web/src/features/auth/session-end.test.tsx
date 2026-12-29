@@ -23,7 +23,8 @@ import {
   type NotificationsState,
 } from '../notifications/store.tsx'
 import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './auth-client.ts'
-import { BANNED_ERROR, isLoginRedirect, sessionEndMessage, signInErrorURL } from './session-end.ts'
+import { BANNED_ERROR, isLoginRedirect, withCurrentPage } from './login-href.ts'
+import { sessionEndMessage, signInErrorURL } from './session-end.ts'
 import { useMountedRef } from './use-mounted.ts'
 
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；
@@ -461,6 +462,33 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     }
     visit(login)
     expect(signInErrorURL()).toBe(login)
+  })
+
+  it.each([...locales])('站内跳转时会话失效：带上地址栏当前页与片段，整页打开：%s', (locale) => {
+    overwriteGetLocale(() => locale)
+    visit('/app/u-1/usage?page=2#ledger')
+    const next = withCurrentPage(redirect({ href: '/login' })) as {
+      options: Record<string, unknown>
+    }
+    const login = localizeHref('/login', { locale })
+    expect(next.options).toMatchObject({
+      href: `${login}?redirect=${encodeURIComponent('/app/u-1/usage?page=2')}#ledger`,
+      reloadDocument: true,
+      replace: true,
+    })
+    // 登录后回到同一页同一节
+    visit(String(next.options.href))
+    expect(signInCallbackURL()).toBe('/app/u-1/usage?page=2#ledger')
+  })
+
+  it('封禁提示、其他跳转与普通错误原样返回', () => {
+    visit('/app/u-1/usage')
+    for (const error of [
+      redirect({ href: `/login?error=${BANNED_ERROR}` }),
+      redirect({ href: '/pricing' }),
+      new Error('x'),
+    ])
+      expect(withCurrentPage(error)).toBe(error)
   })
 
   it('回到应用区与帐户页时接回末尾片段，邀请页不接片段', () => {

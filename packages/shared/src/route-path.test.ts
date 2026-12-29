@@ -24,6 +24,9 @@ it.each([
   ['/login', '?redirect=%2Faccept-invitation%3Fid%3D1'],
   ['/register', '?redirect=%252Freset-password%253Ftoken%253DT'],
   ['/login', '?redirect=%2Fzh%2Fs%2Fsample%2FT'],
+  ['/zh/login', '?redirect=%2Fapp%2Facme%2Fchat%2Fcontext%3Ftoken%3DT'],
+  ['/login', '?redirect=%2Fapp%2Facme%2Fbilling-return%3Fprovider%3Dpaypal%26token%3DT'],
+  ['/login', '?redirect=%2Fapp%2Facme%2Fbilling-return%3Fprovider%3Dstripe%26providerRef%3Dcs_1'],
 ])('带令牌的地址：%s%s', (pathname, search) => {
   expect(isTokenAddress(pathname, search)).toBe(true)
 })
