@@ -80,3 +80,59 @@ node scripts/probes/front-worker/ttfb.mjs report "$EVIDENCE_DIR/hot.jsonl" "$EVI
 统计可能迟到。采样结束后等 5 分钟再跑；仍有「未知」时，稍后用同一采样文件重跑 `report`，不用重新采样。
 
 其他人同时访问被测地址会让更多样本变成「未知」。
+
+## 从东京、首尔、法兰克福测：`baseline/`
+
+任务 5.2、6.2 用：甲、乙、丙三种状态用同一份脚本。临时探针放在三个城市，只能请求 `baseline/measure.js` 里写死的预发域名，口令不对返回 404，不绑定存储、不写日志。
+
+**三个临时探针（`tmp-front-baseline-tokyo`、`-seoul`、`-frankfurt`）已在 2026-12-30 测完后删除，平时线上没有。** 要再测时先生成一次性口令，存到仓库外、只有自己能读的文件，再部署；测完用 `wrangler delete --name` 逐个删除，口令作废：
+
+```bash
+export FRONT_PROBE_TOKEN_FILE="$HOME/.front-probe-token"
+(umask 077; openssl rand -hex 32 > "$FRONT_PROBE_TOKEN_FILE")
+H=$(tr -d '\n' < "$FRONT_PROBE_TOKEN_FILE" | shasum -a 256 | cut -d' ' -f1)
+for city in tokyo seoul frankfurt; do
+  wrangler deploy -c scripts/probes/front-worker/baseline/wrangler.jsonc --env $city --var TOKEN_SHA256:$H
+done
+```
+
+采样需要的环境变量只写文件位置：`FRONT_PROBE_TOKEN_FILE`（一次性口令）、`STAGING_ENV_FILE`（含 `STAGING_USER_EMAIL`、`STAGING_USER_PASSWORD`）。账号由请求体传给探针，结果里没有账号、Cookie 与空间地址。
+
+```bash
+R="node scripts/probes/front-worker/baseline/run.mjs"
+S="--phase 乙 --version <线上完整提交> --dir $EVIDENCE_DIR/b"
+$R hot $S --minutes 12 --targets home,pricing,login,register,forgot-password,pricing-data
+$R flow $S --n 40 --cities tokyo,seoul          # 登录提交、/app 跳转、工作台页面与首屏接口
+$R burst $S --targets home --n 60                # 冷：先闲置约 20 分钟，再每城每秒一次连发一小段
+$R hot $S --minutes 4 --interval 3000 --cities frankfurt,local --targets home
+$R flow $S --n 40 --cities frankfurt,local
+$R limit $S                                     # 26 次逐个登录；之后等 2 分钟再登录
+```
+
+- `hot`、`flow`、`burst` 不能同时测同一个城市；不同城市可以。登录流程同一时间只跑一个。`burst` 前约 20 分钟别碰那个城市，冷样本不够就隔 20 分钟再来一轮。
+- 每批开始和结束都核对线上版本，中途换了版本就报错，那一批不能用。乙、丙切换部署后用新的 `--phase` 与目录。
+- 探针的 `waitMs` 从发出请求到收到响应头；之前先取一次不经过 Worker 的边缘地址把连接建好，其耗时单独记为 `edgeMs`。
+- 本机样本按 `cf-ray` 核对入口机房，出口变了就剔除。本机连接偶尔断开时记一条失败，不中断整批。
+- 比较放置前后时加 `--expect-placement SEA` 或 `--expect-placement off`，每批前后与响应头不符就停。
+- 登录流程要多凑热样本时用 `--flow-interval 15000`，一次只测一个城市。即使这样，2026-12-30 放置打开时也只有约一成的分钟能确认为热，成对比较前先定好用全部样本还是只用热样本。
+
+汇总写出 `table.md` 与 `classified.jsonl`，热与上面的 `report` 规则相同；冷按秒对应（design 7.2）：同一秒、同一机房，统计里恰好一次请求且有启动、版本一致，采样也只有一条，其余都是未知：
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="换成账号 ID"   # 令牌取自钥匙串 cloudflare-api-token
+$R report --dir "$EVIDENCE_DIR/a"                                              # 甲
+$R report --dir "$EVIDENCE_DIR/b" --main web-staging --front <前置名称> --front-version <前置的 Worker 版本号>          # 乙
+$R report --dir "$EVIDENCE_DIR/c" --main web-staging --front <前置名称> --front-version <前置的 Worker 版本号> --placed # 丙
+```
+
+统计每分钟会少记约 2%，少一条那一整分钟就是「未知」，所以默认每城每分钟只发约 40 次；加快采样反而得不到更多合格样本。
+
+有前置时，首页与登录类页面只对应前置；定价页由主 Worker 直出，与接口一样两个都要对应。
+
+一个目录只放一种状态、一个主 Worker 版本；重新部署后换目录，否则汇总报错。
+
+启动 CPU 按秒读取，一行就是一次启动；前置与主 Worker 各跑一次：
+
+```bash
+$R startup --dir "$EVIDENCE_DIR/a" --main web-staging --worker-version <Worker 版本号> --since 2026-12-28T00:00:00Z
+```

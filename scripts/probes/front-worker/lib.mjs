@@ -306,3 +306,69 @@ export function classify(sample, samples, { scripts, rows, placed }) {
   const state = states.includes('未知') ? '未知' : states.includes('冷') ? '冷' : '热'
   return { state, workers }
 }
+
+const SECOND_QUERY = `query($account:string!,$script:string!,$from:Time!,$to:Time!){viewer{accounts(filter:{accountTag:$account}){workersInvocationsAdaptive(limit:${ROW_LIMIT},orderBy:[datetime_ASC],filter:{scriptName:$script,datetime_geq:$from,datetime_lt:$to}){dimensions{datetime coloCode scriptVersion} sum{requests startupCpuTimeUs}}}}}`
+
+/** 同 startupRows，按秒分行；行数多，按小时分段读（只读） */
+export async function startupSecondRows({ account, token, script, from, to }) {
+  const HOUR = 3_600_000
+  const starts = []
+  for (let at = Date.parse(from); at < Date.parse(to); at += HOUR) starts.push(at)
+  const parts = await Promise.all(
+    starts.map(async (at) => {
+      const end = Math.min(at + HOUR, Date.parse(to))
+      const variables = {
+        account,
+        script,
+        from: new Date(at).toISOString(),
+        to: new Date(end).toISOString(),
+      }
+      const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ query: SECOND_QUERY, variables }),
+      }).catch(() => null)
+      const result = response?.ok ? await response.json().catch(() => null) : null
+      const rows = result?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive
+      if (!Array.isArray(rows)) throw new Error(`按秒读取 ${script} 的统计失败`)
+      if (rows.length >= ROW_LIMIT) throw new Error(`${script} 一小时内达到 ${ROW_LIMIT} 行上限`)
+      return rows
+    }),
+  )
+  return parts.flat().map(({ dimensions, sum }) => ({
+    second: dimensions.datetime.slice(0, 19),
+    colo: matching(dimensions.coloCode, /^[A-Z]{3}$/),
+    version: matching(dimensions.scriptVersion, /^[\w-]{1,64}$/),
+    requests: sum.requests,
+    startupMs: Number.isFinite(sum.startupCpuTimeUs) ? sum.startupCpuTimeUs / 1000 : null,
+  }))
+}
+
+/**
+ * 按秒判冷（design 7.2）。每个必经 Worker 在同一秒、同一机房都恰好一行、一次请求、版本一致，
+ * 这一秒的采样也只有这一条，且至少一个 Worker 有启动，才是冷；其余返回 null，不改原来的判定。不看耗时。
+ */
+export function classifyColdBySecond(sample, samples, { scripts, rows, placed, versions }) {
+  if (!succeeded(sample) || !sample.colo) return null
+  const second = sample.at.slice(0, 19)
+  const startups = {}
+  for (const script of scripts.get(sample.target)) {
+    const anywhere = placed.includes(script)
+    const same = samples.filter(
+      (other) =>
+        other.at.slice(0, 19) === second &&
+        scripts.get(other.target).includes(script) &&
+        (anywhere || !other.colo || other.colo === sample.colo),
+    )
+    const matched = rows
+      .get(script)
+      .filter((row) => row.second === second && (anywhere || !row.colo || row.colo === sample.colo))
+    if (same.length !== 1 || matched.length !== 1) return null
+    const [row] = matched
+    if (!row.colo || row.requests !== 1 || row.startupMs === null) return null
+    if (!versions.get(script) || row.version !== versions.get(script)) return null
+    if (anywhere && sample.placement && sample.placement.slice(-3) !== row.colo) return null
+    startups[script] = row.startupMs
+  }
+  return Object.values(startups).some((value) => value > 0) ? startups : null
+}

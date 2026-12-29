@@ -26,7 +26,7 @@ Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worke
 
 #### Scenario: 伪造客户端 IP
 - **WHEN** 访客自带 `cf-connecting-ip` 请求登录接口
-- **THEN** 限流与认证使用 Cloudflare 识别的真实 IP
+- **THEN** Cloudflare 边缘拒绝该请求，或限流与认证使用 Cloudflare 识别的真实 IP；伪造值不被采用
 
 #### Scenario: 登录回跳
 - **WHEN** 主 Worker 返回 302 与多个 Set-Cookie
