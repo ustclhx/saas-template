@@ -768,7 +768,12 @@ export function resolveSeoLinking(input: SeoLinkingInput | undefined): SeoLinkin
 }
 
 function isHttpsUrl(value: unknown): value is string {
-  return typeof value === 'string' && /^https:\/\/[^\s/]/.test(value) && URL.canParse(value)
+  // 空白、控制字符与 `用户名@` 会原样写进公开页面
+  return (
+    typeof value === 'string' &&
+    /^https:\/\/[^\s\p{Cc}/@\\]+(?:[/?#][^\s\p{Cc}]*)?$/u.test(value) &&
+    URL.canParse(value)
+  )
 }
 
 /** 合并用户配置与默认值；数组整体替换，不与默认值合并。 */

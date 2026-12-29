@@ -48,6 +48,64 @@ describe('robots.txt', () => {
     ])
   })
 
+  it('私有路径：各语言前缀都要禁，登录类页面与项目登记的也算，用 Allow 放开其中一部分要报出来', () => {
+    const plan = geoPlan({ baseUrl: origin, config, projectFacts: {} })
+    const scope = {
+      publicPaths: plan.pages,
+      privatePaths: plan.privatePaths,
+      sharePaths: plan.sharePaths,
+    }
+    const full = `${everyone}\n${plan.privatePaths.map((path) => `Disallow: ${path}`).join('\n')}\n`
+    expect(plan.privatePaths).toEqual(expect.arrayContaining(['/login', '/zh/register']))
+    expect(robotsProblems(full, scope)).toEqual([])
+    expect(robotsProblems(full.replace('Disallow: /zh/login\n', ''), scope)).toContainEqual(
+      expect.stringMatching(/没有对 GPTBot 禁止私有路径：\/zh\/login（/),
+    )
+    for (const [rule, path] of [
+      ['/app/settings', '/app/settings'],
+      ['/zh/app/*/public$', '/zh/app//public'],
+      ['/*settings-page', '/app/settings-page'],
+      ['/%61pp/settings', '/app/settings'],
+    ])
+      expect(robotsProblems(`${full}Allow: ${rule}\n`, scope), rule).toContainEqual(
+        expect.stringContaining(`Allow 规则对 CCBot 放开了私有路径：${path}`),
+      )
+    // 只是开头相同的公开页、比禁抓规则短的 Allow 不算
+    expect(robotsProblems(`${full}Allow: /apple-pay\nAllow: /\n`, scope)).toEqual([])
+  })
+
+  it('分享页被禁抓要报出来，各语言前缀都查', () => {
+    const { sharePaths, privatePaths } = geoPlan({ baseUrl: origin, config, projectFacts: {} })
+    const scope = { publicPaths: ['/'], privatePaths, sharePaths }
+    const full = `${everyone}\n${privatePaths.map((path) => `Disallow: ${path}`).join('\n')}\n`
+    for (const [rule, path] of [
+      ['/s/', '/s/x'],
+      ['/zh/s/', '/zh/s/x'],
+      ['/share-card', '/share-card/x'],
+    ])
+      expect(robotsProblems(`${full}Disallow: ${rule}\n`, scope)).toContainEqual(
+        expect.stringContaining(`不让 CCBot 抓分享页：${path}（`),
+      )
+  })
+
+  it('同一爬虫拆成几组时合并判断；编码写法与原字符等价', () => {
+    const split = `${everyone}\nDisallow: /app\n\n${everyone}\nDisallow: /api\n`
+    expect(robotsProblems(split, paths)).toEqual([])
+    expect(robotsProblems(`${split}\nUser-agent: GPTBot\nDisallow: /\nAllow: /\n`, paths)).toEqual([
+      expect.stringMatching(/对 GPTBot 写了 Disallow: \//),
+    ])
+    const rules = (path: string) => [{ allow: false, path }]
+    expect(robotsAllows(rules('/pricing'), '/%70ricing')).toBe(false)
+    expect(robotsAllows(rules('/%70ricing'), '/pricing')).toBe(false)
+    expect(robotsAllows(rules('/a%2fb'), '/a%2Fb')).toBe(false)
+    expect(robotsAllows(rules('/a%2Fb'), '/a/b')).toBe(true)
+    expect(robotsAllows(rules('/指南'), '/%E6%8C%87%E5%8D%97')).toBe(false)
+    // 长短按归一后的写法比，编码写得长不占便宜
+    expect(robotsAllows([...rules('/pricing'), { allow: true, path: '/%70%72' }], '/pricing')).toBe(
+      false,
+    )
+  })
+
   it('Cloudflare 托管内容：认出托管段与 Content-Signal，重复分组里有一处 Disallow: / 就不通过', () => {
     const managed = `# search: building a search index\n# BEGIN Cloudflare Managed content\n\nUser-Agent: *\nContent-signal: search=yes, ai-train=no, use=reference\nAllow: /\n\nUser-agent: CCBot\nDisallow: /\n\n# END Cloudflare Managed Content\n${good}`
     const problems = robotsProblems(managed, paths)
@@ -59,6 +117,9 @@ describe('robots.txt', () => {
 
   it('只有说明文字、没有表态的 Content Signals 不算；返回网页要报出来', () => {
     expect(robotsProblems(`# content-signal = no\n${good}`, paths)).toEqual([])
+    expect(
+      robotsProblems(`# 没有 BEGIN Cloudflare Managed content 这种段头\n${good}`, paths),
+    ).toEqual([])
     expect(robotsProblems('<!doctype html><title>x</title>', paths)).toHaveLength(1)
   })
 
@@ -114,7 +175,34 @@ describe('页面源码', () => {
       expect.stringContaining('看不到任何金额'),
       expect.stringContaining('Offer'),
     ])
-    expect(pageProblems(html('<p>$19</p>', offer), { pricing: true })).toEqual([])
+    const priced = (node: object) =>
+      pageProblems(html('<p>$19</p>', { '@type': 'Product', offers: node }), { pricing: true })
+    for (const node of [
+      { '@type': 'Offer', priceSpecification: {} },
+      { '@type': 'Offer', price: '' },
+      { '@type': 'Offer', price: null },
+      { '@type': 'Offer', price: '$19' },
+      { '@type': 'AggregateOffer', lowPrice: ' ' },
+    ])
+      expect(priced(node), JSON.stringify(node)).toEqual([expect.stringContaining('Offer')])
+    for (const node of [
+      { '@type': 'Offer', price: '19.00' },
+      { '@type': ['Offer'], price: 19 },
+      { '@type': 'https://schema.org/Offer', priceSpecification: [{ price: '19' }] },
+      { '@type': 'AggregateOffer', lowPrice: 0 },
+    ])
+      expect(priced(node), JSON.stringify(node)).toEqual([])
+  })
+
+  it('JSON-LD 要有写明类型的内容，脚本类型大小写与参数不计', () => {
+    for (const data of [null, {}, [], '', { '@type': '' }, { name: 'x' }])
+      expect(pageProblems(html('', data)), JSON.stringify(data)).toEqual([
+        expect.stringContaining('@type'),
+      ])
+    expect(pageProblems(html('', { '@graph': [{ '@type': 'WebSite' }] }))).toEqual([])
+    expect(
+      pageProblems(html('').replace('application/ld+json', 'Application/LD+JSON; charset=utf-8')),
+    ).toEqual([])
   })
 
   it('没有 h1、没有或写坏了 JSON-LD 都指出来', () => {
@@ -146,6 +234,52 @@ describe('检查范围', () => {
       projectFacts: {},
     })
     expect(plan.pages).toEqual(['/zh', '/zh/pricing'])
+  })
+
+  it('同一部署的站点分别登记：两个域名都有首页，各查各的，没登记的站点用公用的一份', () => {
+    const sites = [
+      { locales: ['en'], hosts: ['geo.example', 'www.geo.example'] },
+      { locales: ['zh'], hosts: ['zh.example'], previewHost: 'zh.test', defaultLocale: 'zh' },
+      { locales: ['fr'], hosts: ['fr.example'], defaultLocale: 'fr' },
+    ]
+    const multi = {
+      ...config,
+      i18n: { ...config.i18n, locales: ['en', 'zh', 'fr'] },
+      seo: { linking: { sites } },
+    }
+    const facts = {
+      '/': ['shared'],
+      'www.geo.example': { '/': ['Resize'], '/compare': ['Strengths'] },
+      'zh.example': { '/': ['改尺寸'] },
+    }
+    const plan = (baseUrl: string) => geoPlan({ baseUrl, config: multi, projectFacts: facts })
+    expect(plan(origin).facts).toEqual({ '/': ['Resize'], '/compare': ['Strengths'] })
+    expect(plan('https://zh.example').facts).toEqual({ '/': ['改尺寸'] })
+    expect(plan('http://zh.test:4173').pages).toEqual(['/', '/pricing'])
+    expect(plan('https://fr.example').facts).toEqual({ '/': ['shared'] })
+    // 每个站点都核对全部语言前缀下的私有路径
+    expect(plan('https://zh.example').privatePaths).toEqual(expect.arrayContaining(['/en/app']))
+    for (const wrong of [
+      { 'other.example': { '/': ['x'] } },
+      { ...facts, 'geo.example': { '/': ['x'] } },
+    ])
+      expect(() => geoPlan({ baseUrl: origin, config: multi, projectFacts: wrong })).toThrow()
+  })
+
+  it('站点地址只收协议加域名，页面路径不收会被改写的写法', () => {
+    for (const baseUrl of [
+      'https:geo.example',
+      `${origin}/zh`,
+      `${origin}?a=1`,
+      'ftp://geo.example',
+    ])
+      expect(() => geoPlan({ baseUrl, config, projectFacts: {} }), baseUrl).toThrow('协议和域名')
+    expect(geoPlan({ baseUrl: `${origin}/`, config, projectFacts: {} }).pages).toContain('/')
+    for (const path of ['/a/../b', '/./a', '/a/%2E%2e', '/a\\b', '//a'])
+      expect(
+        () => geoPlan({ baseUrl: origin, config, projectFacts: { [path]: ['x'] } }),
+        path,
+      ).toThrow('站内路径')
   })
 
   it('--require 只查给出的文字，写错格式时报错', () => {

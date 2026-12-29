@@ -1,9 +1,9 @@
 import type { AnyRouteMatch } from '@tanstack/react-router'
 import { templateConfig } from '../../server/template-config.ts'
-import { isAppAreaPath } from '../i18n/app-area.ts'
 import { localePath, pageXDefaultLocale } from '../i18n/locale-url.ts'
 import { homePageCopy } from './home-copy.ts'
 import { withBrand } from './page-title.ts'
+import { isUnderPath, PRIVATE_PATHS } from './private-paths.ts'
 
 /**
  * 公开页面清单的一项（openspec seo-internal-linking design 决策 1）。地址类字段（`path`、`parent`、
@@ -176,8 +176,9 @@ export function staticPage(path: string, locale: string): SeoPage {
   }
 }
 
+/** `path` 不带语言前缀 */
 export function privateMeta(path: string) {
-  return isAppAreaPath(path) ? [{ name: 'robots', content: 'noindex, nofollow' }] : []
+  return isUnderPath(path, PRIVATE_PATHS) ? [{ name: 'robots', content: 'noindex, nofollow' }] : []
 }
 
 /** 写进 `<script type="application/ld+json">` 的内容 */

@@ -1,8 +1,10 @@
 // 上线前的只读检查：AI 爬虫进不进得来、不执行脚本能不能读到内容（docs/runbooks/launch-gate.md §1、§2）。手动运行，不接发布流水线。
-//   1. 最终的 /robots.txt：点名的爬虫（src/features/seo/named-crawlers.ts）都能抓公开页、都不能抓私有路径，
+//   1. 最终的 /robots.txt：点名的爬虫（src/features/seo/named-crawlers.ts）都能抓公开页与分享页、都不能抓私有路径
+//      （src/features/seo/private-paths.ts，robots.txt 也按它输出），
 //      没有被 Cloudflare 的托管内容改掉；
 //   2. 用 AI 爬虫的名义请求公开页：直接返回 200，正文与 JSON-LD 都在页面源码里；
 //   3. 去掉脚本、样式与隐藏内容后，登记的文字（geo-facts.project.mjs）还在；开启计费时定价页要有看得见的金额与报价。
+//      只看页面源码里的文字，不加载样式表：用样式类或响应式规则藏起来的内容这里算有，要关掉脚本用浏览器另看一遍。
 //
 // 用法：pnpm --filter @saas/web check:geo <站点地址> [--pricing <路径>]… [--require '<路径>=<文字>']…
 //   默认按 template.config.ts 检查各语言的首页与定价页，外加 geo-facts.project.mjs 里登记的页面。
@@ -11,9 +13,16 @@
 import { parseArgs } from 'node:util'
 import { Window } from 'happy-dom'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
-import { APP_AREA_PREFIXES } from '../src/features/i18n/app-area.ts'
-import { localePath, localePrefix, requestLocaleRouting } from '../src/features/i18n/locale-url.ts'
+import { localePath, requestLocaleRouting, siteOfHost } from '../src/features/i18n/locale-url.ts'
 import { NAMED_CRAWLERS } from '../src/features/seo/named-crawlers.ts'
+import {
+  isUnderPath,
+  localizedPrivatePaths,
+  PRIVATE_PATHS,
+  pathPrefixes,
+  SHARE_CARD_PATH,
+  SHARE_PAGE_PATH,
+} from '../src/features/seo/private-paths.ts'
 import { PROJECT_GEO_FACTS } from './geo-facts.project.mjs'
 import { findVisibleAmount } from './visible-amount.mjs'
 
@@ -46,17 +55,20 @@ export function parseRobots(text) {
       group?.rules.push({ allow: field === 'allow', path: value })
     else if (field === 'content-signal') signals.push(value)
   }
-  return { groups, signals, managed: /BEGIN Cloudflare Managed/i.test(text) }
+  // 只认 Cloudflare 写的段头，注释里提到它不算
+  return { groups, signals, managed: /^\s*#\s*BEGIN Cloudflare Managed content\b/im.test(text) }
 }
 
+/** RFC 9309 §2.2.2：非 ASCII 转成百分号编码，本来不必编码的字符（字母、数字、`-._~`）还原，再比较 */
 const encodePath = (path) =>
-  path
-    .replace(/[^\p{ASCII}]+/gu, encodeURIComponent)
-    .replace(/%[\da-f]{2}/gi, (code) => code.toUpperCase())
+  path.replace(/[^\p{ASCII}]+/gu, encodeURIComponent).replace(/%([\da-f]{2})/gi, (code, hex) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16))
+    return /[\w.~-]/.test(char) ? char : code.toUpperCase()
+  })
 
 function ruleMatches(pattern, path) {
   const anchored = pattern.endsWith('$')
-  const source = encodePath(anchored ? pattern.slice(0, -1) : pattern)
+  const source = (anchored ? pattern.slice(0, -1) : pattern)
     .split('*')
     .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
     .join('.*')
@@ -66,15 +78,32 @@ function ruleMatches(pattern, path) {
 /** RFC 9309：命中的规则里最长的生效，一样长时放行；没有命中就是放行 */
 export function robotsAllows(rules, path) {
   let best
-  for (const rule of rules) {
-    if (!rule.path || !ruleMatches(rule.path, path)) continue
-    const longer = !best || rule.path.length > best.path.length
-    if (longer || (rule.path.length === best.path.length && rule.allow)) best = rule
+  for (const { allow, path: raw } of rules) {
+    const pattern = encodePath(raw)
+    if (!pattern || !ruleMatches(pattern, path)) continue
+    if (!best || pattern.length > best.length || (pattern.length === best.length && allow))
+      best = { allow, length: pattern.length }
   }
   return best?.allow ?? true
 }
 
-export function robotsProblems(text, { publicPaths, privatePaths }) {
+/** 会被 Allow 规则重新放开的私有地址：规则写的就是私有路径下的地址，或通配符能落到私有路径里 */
+function reopenedPaths(rules, privatePaths) {
+  const samples = rules
+    .filter(({ allow }) => allow)
+    .flatMap(({ path }) => {
+      const [head, ...rest] = encodePath(path.replace(/\$$/, '')).split('*')
+      if (isUnderPath(head, privatePaths)) return [head + rest.join('')]
+      return rest.length === 0
+        ? []
+        : privatePaths
+            .filter((path) => path.startsWith(head))
+            .map((path) => `${path}/${rest.join('').replace(/^\//, '')}`)
+    })
+  return [...new Set(samples)].filter((path) => robotsAllows(rules, path))
+}
+
+export function robotsProblems(text, { publicPaths, privatePaths, sharePaths = [] }) {
   if (/^\s*</.test(text)) return ['/robots.txt 返回的是网页，不是文本规则']
   const { groups, signals, managed } = parseRobots(text)
   const problems = []
@@ -96,23 +125,33 @@ export function robotsProblems(text, { publicPaths, privatePaths }) {
       unnamed.push(crawler)
       continue
     }
-    // 各家对重复分组的处理不同（合并、只看第一组），所以逐组判断，每一组单独看都要对
-    if (own.some(({ rules }) => rules.some(({ allow, path }) => !allow && /^\/\*?$/.test(path)))) {
+    // 同名分组合并后再判断（RFC 9309 §2.2.1）；但只要有一处整站禁抓就不通过，不指望每家都按最长规则放行
+    const rules = own.flatMap((group) => group.rules)
+    if (rules.some(({ allow, path }) => !allow && /^(?:\/\*?|\*)$/.test(encodePath(path)))) {
       problems.push(`/robots.txt 对 ${crawler} 写了 Disallow: /，整站不让抓`)
       continue
     }
-    const blocked = publicPaths.filter((path) =>
-      own.some(({ rules }) => !robotsAllows(rules, path)),
-    )
+    const blocked = publicPaths.filter((path) => !robotsAllows(rules, path))
     if (blocked.length > 0)
       problems.push(`/robots.txt 不让 ${crawler} 抓公开页：${blocked.join('、')}`)
-    const open = privatePaths.filter((path) =>
-      own.some(({ rules }) => robotsAllows(rules, path) || robotsAllows(rules, `${path}/x`)),
+    const shared = sharePaths.filter((path) => !robotsAllows(rules, path))
+    if (shared.length > 0)
+      problems.push(
+        `/robots.txt 不让 ${crawler} 抓分享页：${shared.join('、')}（社交平台要读它们，收不收录由页面的 noindex 决定）`,
+      )
+    const open = privatePaths.filter(
+      (path) => robotsAllows(rules, path) || robotsAllows(rules, `${path}/x`),
     )
     if (open.length > 0)
       problems.push(
         `/robots.txt 没有对 ${crawler} 禁止私有路径：${open.join('、')}（有自己分组的爬虫不看 * 组，要在同一组里写 Disallow）`,
       )
+    const reopened = reopenedPaths(
+      rules,
+      privatePaths.filter((path) => !open.includes(path)),
+    )
+    if (reopened.length > 0)
+      problems.push(`/robots.txt 有 Allow 规则对 ${crawler} 放开了私有路径：${reopened.join('、')}`)
   }
   if (unnamed.length > 0)
     problems.push(
@@ -173,15 +212,18 @@ export function readPage(html) {
       spaced += ' '
     }
     if (document.body) walk(document.body)
-    const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')].map(
-      (script) => {
+    const jsonLd = [...document.querySelectorAll('script[type]')]
+      .filter(
+        (script) =>
+          script.getAttribute('type').split(';')[0].trim().toLowerCase() === 'application/ld+json',
+      )
+      .map((script) => {
         try {
           return JSON.parse(script.textContent)
         } catch {
           return undefined
         }
-      },
-    )
+      })
     return { text: collapse(text), spaced: collapse(spaced), headings, jsonLd }
   } finally {
     window.close()
@@ -202,15 +244,29 @@ export function containsFact({ text, spaced }, fact) {
   return pattern.test(text) || pattern.test(spaced)
 }
 
-/** 结构化数据里任意层级的报价；聚合报价写的是 lowPrice */
-function hasOffer(value) {
+/** 结构化数据里任意层级有没有符合条件的节点 */
+function someNode(value, test) {
   if (value === null || typeof value !== 'object') return false
-  if (Array.isArray(value)) return value.some(hasOffer)
-  const types = [value['@type']].flat()
-  if (types.includes('Offer') && (value.price ?? value.priceSpecification) !== undefined)
-    return true
-  if (types.includes('AggregateOffer') && value.lowPrice !== undefined) return true
-  return Object.values(value).some(hasOffer)
+  if (!Array.isArray(value) && test(value)) return true
+  return Object.values(value).some((child) => someNode(child, test))
+}
+const typesOf = (node) =>
+  [node['@type']]
+    .flat()
+    .filter((type) => typeof type === 'string' && type.trim())
+    .map((type) => type.trim().replace(/^(?:https?:\/\/schema\.org\/|schema:)/, ''))
+/** schema.org 的金额写法：数字，或只含数字与小数点的文字 */
+const isAmount = (value) =>
+  typeof value === 'number' ? value >= 0 : /^\s*\d+(?:\.\d+)?\s*$/.test(`${value ?? ''}`)
+
+/** 写明了金额的报价；聚合报价写的是 lowPrice */
+const isPricedOffer = (node) => {
+  const types = typesOf(node)
+  return (
+    (types.includes('Offer') &&
+      [node, node.priceSpecification].flat().some((from) => isAmount(from?.price))) ||
+    (types.includes('AggregateOffer') && isAmount(node.lowPrice))
+  )
 }
 
 export function pageProblems(html, { facts = [], pricing = false } = {}) {
@@ -218,10 +274,13 @@ export function pageProblems(html, { facts = [], pricing = false } = {}) {
   const problems = []
   if (!page.headings.some(Boolean)) problems.push('页面源码里没有带文字的 h1，正文可能要靠脚本写入')
   if (page.jsonLd.length === 0) problems.push('页面源码里没有 JSON-LD')
+  else if (!page.jsonLd.includes(undefined) && !someNode(page.jsonLd, (n) => typesOf(n).length > 0))
+    problems.push('JSON-LD 是空的，没有一个写明 @type 的内容')
   if (page.jsonLd.includes(undefined)) problems.push('有一段 JSON-LD 不是合法的 JSON')
   if (pricing && findVisibleAmount(page.spaced) === undefined)
     problems.push('不执行脚本看不到任何金额，完整价格表要直接写在页面源码里')
-  if (pricing && !hasOffer(page.jsonLd)) problems.push('JSON-LD 里没有带价格的套餐报价（Offer）')
+  if (pricing && !someNode(page.jsonLd, isPricedOffer))
+    problems.push('JSON-LD 里没有写明金额的套餐报价（Offer）')
   for (const fact of facts)
     if (!containsFact(page, fact)) problems.push(`不执行脚本看不到「${fact}」`)
   return problems
@@ -259,6 +318,7 @@ export async function checkGeo({
   pricingPaths,
   facts,
   privatePaths,
+  sharePaths,
   fetchImpl = fetch,
 }) {
   const problems = []
@@ -266,7 +326,8 @@ export async function checkGeo({
   const robots = await get(fetchImpl, `${origin}/robots.txt`, PAGE_AGENTS[0], 'follow')
   if (robots.failure) problems.push(`/robots.txt 打不开：${robots.failure}`)
   else if (robots.status !== 200) problems.push(`/robots.txt 返回 ${robots.status}，应为 200`)
-  else problems.push(...robotsProblems(robots.body, { publicPaths: pages, privatePaths }))
+  else
+    problems.push(...robotsProblems(robots.body, { publicPaths: pages, privatePaths, sharePaths }))
 
   if (!Object.values(facts).some((list) => list.length > 0))
     problems.push(
@@ -296,15 +357,44 @@ export async function checkGeo({
 }
 
 const sitePath = (value, where) => {
-  if (!/^\/(?!\/)[^\s?#]*$/.test(value))
-    throw new Error(`${where} 要写以 / 开头的站内路径：${value}`)
+  // `.`、`..`（含编码写法）与反斜杠在请求时会被改写，检查的规则就和实际请求的地址对不上
+  if (
+    !/^\/(?!\/)[^\s?#\\]*$/.test(value) ||
+    /(?:^|\/)\.{1,2}(?:\/|$)/.test(value.replace(/%2e/gi, '.'))
+  )
+    throw new Error(`${where} 要写以 / 开头的站内路径，不带参数和 ..：${value}`)
   return value
+}
+
+/**
+ * 本次站点要核对的文字。键是域名的那几项只给那个站点用；一个部署服务多个站点时按访问的域名取，
+ * 没有单独登记的站点用直接按路径登记的那一份。
+ */
+function siteFacts(projectFacts, baseUrl, sites) {
+  const { host, hostname } = new URL(baseUrl)
+  const site = siteOfHost(host, sites)
+  const hosts = site ? [...(site.hosts ?? []), site.previewHost] : [hostname]
+  const shared = {}
+  const own = []
+  for (const [key, value] of Object.entries(projectFacts)) {
+    if (Array.isArray(value)) shared[key] = value
+    else if (!siteOfHost(key, sites))
+      throw new Error(
+        `geo-facts.project.mjs 里的 ${key} 不是 seo.linking.sites 登记的域名；页面路径要以 / 开头，值写成列表`,
+      )
+    else if (hosts.includes(key)) own.push(value)
+  }
+  if (own.length > 1)
+    throw new Error(`geo-facts.project.mjs 给同一个站点登记了两份，合成一份：${hosts.join('、')}`)
+  return own[0] ?? shared
 }
 
 /** 由命令行参数与模板配置得出查哪些页、核对什么 */
 export function geoPlan({ baseUrl, required = [], pricing = [], config, projectFacts }) {
-  if (!URL.canParse(baseUrl) || !/^https?:$/.test(new URL(baseUrl).protocol))
-    throw new Error(`站点地址要写完整，例如 https://example.com：${baseUrl}`)
+  if (!/^https?:\/\/[^\s/?#@\\]+\/?$/i.test(baseUrl) || !URL.canParse(baseUrl))
+    throw new Error(
+      `站点地址只写协议和域名，例如 https://example.com，不带页面路径与参数：${baseUrl}`,
+    )
   const adhoc = required.length > 0
   const facts = {}
   if (adhoc)
@@ -314,7 +404,9 @@ export function geoPlan({ baseUrl, required = [], pricing = [], config, projectF
       facts[sitePath(path, '--require')] = [...(facts[path] ?? []), text]
     }
   else
-    for (const [path, list] of Object.entries(projectFacts))
+    for (const [path, list] of Object.entries(
+      siteFacts(projectFacts, baseUrl, config.seo.linking.sites),
+    ))
       facts[sitePath(path, 'geo-facts.project.mjs')] = list
 
   const { i18n } = config
@@ -329,17 +421,19 @@ export function geoPlan({ baseUrl, required = [], pricing = [], config, projectF
     : pricing.length > 0
       ? pricing.map((path) => sitePath(path, '--pricing'))
       : everyLocale('/pricing')
-  // 与 crawlers.ts 的 robots() 一致：每种语言的前缀都要禁，包括会跳转的默认语言前缀
-  const prefixes =
-    adhoc || !i18n.enabled
-      ? ['']
-      : ['', ...i18n.locales.map((locale) => `/${localePrefix(locale)}`)]
   return {
     baseUrl,
     facts,
     pricingPaths,
     pages: [...new Set([...everyLocale('/'), ...pricingPaths, ...Object.keys(facts)])],
-    privatePaths: prefixes.flatMap((prefix) => APP_AREA_PREFIXES.map((path) => `${prefix}${path}`)),
+    // 与 crawlers.ts 的 robots() 同一份清单
+    privatePaths: adhoc ? PRIVATE_PATHS : localizedPrivatePaths(i18n),
+    sharePaths: adhoc
+      ? []
+      : [
+          `${SHARE_CARD_PATH}/x`,
+          ...pathPrefixes(i18n).map((prefix) => `${prefix}${SHARE_PAGE_PATH}/x`),
+        ],
   }
 }
 

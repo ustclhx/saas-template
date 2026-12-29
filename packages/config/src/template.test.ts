@@ -51,16 +51,29 @@ describe('defineTemplateConfig', () => {
   })
 
   it('accepts absolute https sameAs URLs', () => {
-    const sameAs = ['https://github.com/acme', 'https://x.com/acme']
+    const sameAs = [
+      'https://github.com/acme',
+      'https://x.com/acme',
+      'https://www.youtube.com/@acme?x=1',
+    ]
     expect(defineTemplateConfig({ app: { ...app, sameAs } }).app.sameAs).toEqual(sameAs)
   })
 
-  it.each(['http://x.com/acme', '//x.com/acme', 'x.com/acme', '@acme', 'https://', 'https://a b'])(
-    'rejects the invalid sameAs URL %j',
-    (url) => {
-      expect(() => defineTemplateConfig({ app: { ...app, sameAs: [url] } })).toThrow(/app\.sameAs/)
-    },
-  )
+  it.each([
+    'http://x.com/acme',
+    '//x.com/acme',
+    'x.com/acme',
+    '@acme',
+    'https://',
+    'https://a b',
+    'https://x.com/a b',
+    'https://x.com/acme\n',
+    'https://x.com/\u0000acme',
+    'https://user:pass@x.com/acme',
+    'https://user@x.com',
+  ])('rejects the invalid sameAs URL %j', (url) => {
+    expect(() => defineTemplateConfig({ app: { ...app, sameAs: [url] } })).toThrow(/app\.sameAs/)
+  })
 
   it.each(['a0', 'project-12345678'])('accepts the billing app ID %s', (appId) => {
     expect(defineTemplateConfig({ app, billing: { appId } }).billing.appId).toBe(appId)

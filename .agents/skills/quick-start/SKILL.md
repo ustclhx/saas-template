@@ -10,6 +10,9 @@ description: 从本模板创建新 SaaS 项目，收集功能选项并完成生�
 `docs/create-project.md`、`docs/02-project-structure.md` §3；执行 `pnpm create-project --help`，
 以当前 `scripts/create-project.mjs` 的参数和校验为准。此流程只初始化本地项目；云资源和部署另走部署技能。
 
+新站在写本地 Demo 代码前，先按 `docs/runbooks/launch-gate.md` §0 第一条，由三个模型各自独立出一份 Demo 方案，合并复核并经主人定稿；
+还没定稿时可以生成项目和跑通自检，不开始写 Demo。
+
 ## 1. 收集与校验选择
 
 先整理已有信息，再交互补齐以下选择；把完整参数表反馈给用户后执行非交互生成。

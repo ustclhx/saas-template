@@ -41,7 +41,7 @@
 - **THEN** 两页的 hreflang 都同时列出这两个地址
 
 ### Requirement: 站点地图与抓取规则
-站点 SHALL 自动生成站点地图，其中的地址集合 MUST 等于可索引公开页面的集合（含各语言版本）：不含 404、noindex、回退页和带查询参数的地址。站点 SHALL 提供 robots 规则；应用区（`/app`）、后台（`/admin`）与接口路径 MUST 被禁止抓取，且这些页面 SHALL 带 noindex。
+站点 SHALL 自动生成站点地图，其中的地址集合 MUST 等于可索引公开页面的集合（含各语言版本）：不含 404、noindex、回退页和带查询参数的地址。站点 SHALL 提供 robots 规则；应用区（`/app`、`/account`）、后台（`/admin`）、接口、登录类页面与项目登记的需登录入口 MUST 被禁止抓取，含各语言前缀；这些地址的响应（含跳转）与页面 SHALL 带 `noindex, nofollow`。分享页与分享卡片 MUST 可抓取。
 
 #### Scenario: 站点地图内容
 - **WHEN** 搜索引擎读取站点地图

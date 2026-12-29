@@ -25,6 +25,7 @@ export const projectOwnedPaths = new Set([
   'apps/web/scripts/critical-css.project.mjs',
   'apps/web/scripts/geo-facts.project.mjs',
   'apps/web/src/features/seo/pages.project.ts',
+  'apps/web/src/features/seo/private-paths.project.ts',
   'packages/db/src/settings.project.ts',
   'packages/ai/src/feature-models.project.ts',
   'packages/shared/src/token-params.project.ts',

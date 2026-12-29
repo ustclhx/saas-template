@@ -353,7 +353,11 @@ describe('--write-config', () => {
     const root = tempRoot({ wrangler: singleSiteWrangler() })
     const policy = async (extraVars = {}, clarityProjectId = '') => {
       const { vars } = parseJsonc(snapshot(root)[0]).env.production
-      const config = { features: { analytics: 'plausible' }, analytics: { clarityProjectId } }
+      const config = {
+        features: { analytics: 'plausible' },
+        analytics: { clarityProjectId },
+        i18n: { enabled: false, locales: ['en'] },
+      }
       const outfile = join(root, 'front.mjs')
       const security = frontSecurity({ ...vars, ...extraVars }, config)
       await bundleFront({ security, version: 'v', outfile })

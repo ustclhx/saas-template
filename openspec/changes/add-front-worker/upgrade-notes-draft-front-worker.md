@@ -177,9 +177,10 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 ### AI 爬虫逐个点名放行，并有一个上线前检查
 
 - 发生了什么：`robots.txt` 以前只写了对所有爬虫的规则，没有点名；Cloudflare 又有几个开关会悄悄拦下 AI 爬虫，或在 `robots.txt` 前面加上禁抓内容，不专门去看发现不了。
-- 现在：`robots.txt` 逐个点名放行 13 个搜索与 AI 爬虫，登录后的页面和接口照旧不让抓。新增一个只读的上线检查，报上 AI 爬虫的名字去读你的网站，告诉你哪些爬虫被挡、哪些该有的文字不执行脚本就看不到。它要手动运行，不影响发布。
-- 对你的影响：访客看到的页面没有变化。已经自己改过 `apps/web/src/features/seo/crawlers.ts` 的，同步时可能要合并。
-- 要你做什么：在 `apps/web/scripts/geo-facts.project.mjs` 登记每个页面必须出现的文字（定位、关键数字、每个套餐的价格），运行 `pnpm --filter @saas/web check:geo https://<域名>`，按提示改到通过；Cloudflare 各开关该怎么设，见 `docs/runbooks/production-neon.md`「AI 爬虫放行」。这个文件归项目所有，以后同步不会覆盖。
+- 现在：`robots.txt` 逐个点名放行 13 个搜索与 AI 爬虫，登录后的页面和接口照旧不让抓，登录、注册、找回密码这类页面现在也不让抓、不收录。新增一个只读的上线检查，报上 AI 爬虫的名字去读你的网站，告诉你哪些爬虫被挡、哪些该有的文字不执行脚本就看不到。它要手动运行，不影响发布。
+- 对你的影响：访客看到的页面没有变化。登录、注册页会逐渐从搜索结果里消失。已经自己改过 `apps/web/src/features/seo/crawlers.ts` 的，同步时可能要合并。
+- 有自己需登录的入口（如 `/buy`、`/create`）的：登记进 `apps/web/src/features/seo/private-paths.project.ts`，以前写在 `crawlers.ts` 里的也移过来。按开头匹配，公开页不要用同样的开头。
+- 要你做什么：在 `apps/web/scripts/geo-facts.project.mjs` 登记每个页面必须出现的文字（定位、关键数字、每个套餐的价格），一个部署有多个站点时按域名分开登记，运行 `pnpm --filter @saas/web check:geo https://<域名>`，按提示改到通过；Cloudflare 各开关该怎么设，见 `docs/runbooks/production-neon.md`「AI 爬虫放行」。这个文件归项目所有，以后同步不会覆盖。
 
 ### 首页可以写明官方社媒和 GitHub 主页
 

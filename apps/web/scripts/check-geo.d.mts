@@ -12,7 +12,11 @@ export function parseRobots(text: string): {
 export function robotsAllows(rules: readonly RobotsRule[], path: string): boolean
 export function robotsProblems(
   text: string,
-  paths: { readonly publicPaths: readonly string[]; readonly privatePaths: readonly string[] },
+  paths: {
+    readonly publicPaths: readonly string[]
+    readonly privatePaths: readonly string[]
+    readonly sharePaths?: readonly string[]
+  },
 ): string[]
 
 export interface PageText {
@@ -32,7 +36,12 @@ export interface GeoPlan {
   readonly pricingPaths: readonly string[]
   readonly facts: Readonly<Record<string, readonly string[]>>
   readonly privatePaths: readonly string[]
+  readonly sharePaths: readonly string[]
 }
+/** 路径对应必含文字；键是站点域名时，值是只给那个站点用的一份 */
+export type GeoFacts = Readonly<
+  Record<string, readonly string[] | Readonly<Record<string, readonly string[]>>>
+>
 export function geoPlan(input: {
   readonly baseUrl: string
   readonly required?: readonly string[] | undefined
@@ -49,10 +58,12 @@ export function geoPlan(input: {
         readonly sites: readonly {
           locales: readonly string[]
           hosts?: readonly string[] | undefined
+          previewHost?: string | undefined
+          defaultLocale?: string | null | undefined
         }[]
       }
     }
   }
-  readonly projectFacts: Readonly<Record<string, readonly string[]>>
+  readonly projectFacts: GeoFacts
 }): GeoPlan
 export function checkGeo(plan: GeoPlan & { readonly fetchImpl?: typeof fetch }): Promise<string[]>

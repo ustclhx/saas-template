@@ -10,12 +10,13 @@ import { type Unstable_Config, unstable_readConfig } from 'wrangler'
 import { mainBindingProblem } from '../../../scripts/deploy/front-binding.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
 import templateConfig from '../../../template.config.ts'
+import { localizedPrivatePaths } from '../src/features/seo/private-paths.ts'
 import type { FrontSecurity } from '../src/security-headers.ts'
 import { resolveAppVersion } from './app-version.ts'
 
 const path = (file: string) => fileURLToPath(new URL(file, import.meta.url))
 
-type TemplateAnalytics = Pick<typeof templateConfig, 'features' | 'analytics'>
+type TemplateAnalytics = Pick<typeof templateConfig, 'features' | 'analytics' | 'i18n'>
 
 /** 与主 Worker（src/server.ts）用同一组公开值算出静态页策略，地址只在主 Worker 的配置里写一份 */
 export function frontSecurity(
@@ -27,6 +28,7 @@ export function frontSecurity(
     analyticsOrigin: plausibleSite(config.features.analytics, vars)?.origin,
     clarity: Boolean(config.analytics.clarityProjectId.trim()),
     pvuv: pvuvSite(config.features.analytics, vars) !== null,
+    privatePaths: localizedPrivatePaths(config.i18n),
   }
 }
 

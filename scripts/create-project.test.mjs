@@ -304,6 +304,19 @@ generatorTest('官方主页属于各项目自己：从填过的项目生成时�
   assert.doesNotMatch(config, /github\.com\/fixture/)
 })
 
+generatorTest('来源项目登记的上线核对文字不带进新项目', async (t) => {
+  const f = await fixture(t)
+  const path = 'apps/web/scripts/geo-facts.project.mjs'
+  await f.file(
+    path,
+    "/** 说明 */\nexport const PROJECT_GEO_FACTS = {\n  '/': ['old {site}'],\n  '/plans': ['$19'],\n}\n",
+  )
+  assert.equal(
+    await readFile(join((await createProject(f.input, f.source)).target, path), 'utf8'),
+    '/** 说明 */\nexport const PROJECT_GEO_FACTS = {}\n',
+  )
+})
+
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {
   const f = await fixture(t)
   for (const theme of [undefined, ...themeNames]) {
@@ -492,6 +505,7 @@ generatorTest(
       'apps/web/scripts/critical-css.project.mjs',
       'apps/web/scripts/geo-facts.project.mjs',
       'apps/web/src/features/seo/pages.project.ts',
+      'apps/web/src/features/seo/private-paths.project.ts',
       'packages/db/src/settings.project.ts',
       'packages/ai/src/feature-models.project.ts',
       'packages/shared/src/token-params.project.ts',

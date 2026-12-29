@@ -1679,7 +1679,14 @@ async function executePlan(plan) {
         }
         if (decoded !== null && projectOwnedPaths.has(path)) {
           // 项目扩展只改名，跳过下方模板专属的内容处理。
-          content = Buffer.from(replace(decoded))
+          let extension = replace(decoded)
+          // 上线核对的文字属于来源项目的页面：从衍生项目生成时不继承
+          if (path === 'apps/web/scripts/geo-facts.project.mjs')
+            extension = extension.replace(
+              /^export const PROJECT_GEO_FACTS = [\s\S]*$/m,
+              'export const PROJECT_GEO_FACTS = {}\n',
+            )
+          content = Buffer.from(extension)
         } else if (decoded !== null && !templateUi) {
           // 先替换源标识，再插入新名称，避免新名称含旧 scope 前缀时被二次替换。
           let text = replace(projectText(decoded, path, options))

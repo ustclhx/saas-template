@@ -189,7 +189,7 @@ psql -X -w -c 'select count(*) from drizzle.__drizzle_migrations'
 | 控制台里的名称 | 应设为 | 打开后会怎样 |
 |---|---|---|
 | **AI Crawler and Agent access policies**（以前叫 Configure AI bot policies，即 Block AI Bots）的 Search、Agent、Training | 三项都选 *Allow (do not block)* | *Block* 直接拦截；Training 的 *Disallow* 会在 `robots.txt` 里禁抓，同步开着时还会直接拦训练爬虫 |
-| 同一页的 **Enable Bot Preference Sync**（托管 `robots.txt`） | 关闭 | 上面任何一项不是放行时，Cloudflare 在本站 `robots.txt` 前面加一段托管内容，对 `CCBot`、`GPTBot`、`ClaudeBot`、`Google-Extended` 等写 `Disallow: /`，并声明 `ai-train=no` |
+| 同一页的 **Enable Bot Preference Sync**（托管 `robots.txt`） | 关闭 | 上面任何一项不是放行时，Cloudflare 按那几项的选择在本站 `robots.txt` 前面加一段托管内容：对被拦的那一类爬虫写 `Disallow: /`，并用 `Content-Signal` 声明不许的用途；例如 Training 不放行时，会禁掉 `CCBot`、`GPTBot` 等训练爬虫并声明 `ai-train=no` |
 | **AI Labyrinth** | 关闭 | 往页面里塞看不见的诱饵链接 |
 | **Bot fight mode** | 关闭 | 对像机器人的访问出验证题，不能用规则给某个爬虫开例外 |
 
@@ -197,7 +197,7 @@ psql -X -w -c 'select count(*) from drizzle.__drizzle_migrations'
 
 怎么核对：
 
-- 对正式域名运行 `pnpm --filter @saas/web check:geo https://<域名>`，它会认出托管内容和 `ai-train=no`。
+- 对正式域名运行 `pnpm --filter @saas/web check:geo https://<域名>`，它会认出托管内容和不许使用的声明。
 - 用接口读设置（只读，令牌要 `Bot Management Read` 权限）：`GET https://api.cloudflare.com/client/v4/zones/<zone_id>/bot_management`。应为 `ai_search`、`ai_user`、`ai_training`、`crawler_protection` 都是 `disabled`，`bot_preference_sync_enabled`、`fight_mode` 都是 `false`。
 
 官方说明：[AI 爬虫策略](https://developers.cloudflare.com/bots/additional-configurations/block-ai-bots/)、[托管 robots.txt](https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/)、[AI Labyrinth](https://developers.cloudflare.com/bots/additional-configurations/ai-labyrinth/)、[Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/)、[AI Crawl Control](https://developers.cloudflare.com/ai-crawl-control/features/manage-ai-crawlers/)、[读取设置的接口](https://developers.cloudflare.com/api/resources/bot_management/methods/get/)（2026-12-29 核对）。

@@ -161,10 +161,11 @@ describe.skipIf(authPages.length === 0)('预渲染的登录、注册、忘记密
         'x-frame-options',
         'x-content-type-options',
         'referrer-policy',
-        'x-robots-tag',
       ]
       for (const name of compared)
         expect(plain.headers.get(name), name).toBe(home.headers.get(name))
+      expect(plain.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+      expect(home.headers.get('x-robots-tag')).toBeNull()
       const policy = plain.headers.get('content-security-policy-report-only') ?? ''
       expect(policy).toContain("'sha256-")
       expect(policy).toContain('https://challenges.cloudflare.com')

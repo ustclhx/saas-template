@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const project = vi.hoisted(() => ({ gateProjectRequest: vi.fn(), finalizeResponse: vi.fn() }))
 vi.mock('./project.ts', () => project)
-vi.stubGlobal('__FRONT_SECURITY__', { analyticsOrigin: 'https://stats.example', clarity: false })
+vi.stubGlobal('__FRONT_SECURITY__', {
+  analyticsOrigin: 'https://stats.example',
+  clarity: false,
+  privatePaths: ['/app', '/register', '/zh/register'],
+})
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
 import {
@@ -20,6 +24,8 @@ const FILES: Record<string, string> = {
   '/sites/b/about.html': 'about-b',
   '/blog/%E6%8C%87%E5%8D%97.html': '中文',
   '/assets/app.js': 'app()',
+  '/register.html': 'register',
+  '/zh/register.html': '注册',
 }
 
 const assets = vi.fn<(request: Request) => Promise<Response>>()
@@ -92,6 +98,17 @@ describe('静态页', () => {
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe(to)
     expect(project.gateProjectRequest).toHaveBeenCalledOnce()
+  })
+
+  it('私有路径的预渲染页与前置自己的出错响应带 noindex，其他页面不带；主 Worker 的响应由它自己加', async () => {
+    const robots = async (path: string) =>
+      (await call(`https://a.example${path}`)).headers.get('x-robots-tag')
+    for (const path of ['/register', '/zh/register?redirect=%2Fapp'])
+      expect(await robots(path), path).toBe('noindex, nofollow')
+    main.mockRejectedValueOnce(new Error('down'))
+    expect(await robots('/app/me')).toBe('noindex, nofollow')
+    for (const path of ['/', '/about', '/register-tips'])
+      expect(await robots(path), path).toBeNull()
   })
 
   it('HEAD 与 304 照常返回，304 不附新的内容安全策略', async () => {

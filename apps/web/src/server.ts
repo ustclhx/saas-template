@@ -52,6 +52,7 @@ import {
 } from './features/notifications/operations.ts'
 import { createPluginAiWorkflow, runPluginFetch } from './features/plugins/extensions.ts'
 import { indexNowKeyFile, requestLogPath } from './features/seo/indexnow-key.ts'
+import { isUnderPath, localizedPrivatePaths } from './features/seo/private-paths.ts'
 import workerPlugins from './plugins.worker.gen.ts'
 import { withSecurityNonce } from './security-context.server.ts'
 import { withSecurityHeaders, withStaticSecurityHeaders } from './security-headers.ts'
@@ -97,6 +98,8 @@ const worker = instrumentWeb({
   },
 } satisfies ExportedHandler<Cloudflare.Env>)
 
+const PRIVATE_ROUTES = localizedPrivatePaths(templateConfig.i18n)
+
 /** 本隔离环境的缓存失败计数（跨请求累计） */
 const cacheMonitor = createCacheFailureMonitor()
 
@@ -112,8 +115,10 @@ export default {
     }
     const context = { requestId: requestMeta.requestId, cfRay: requestMeta.cfRay }
     const nonce = crypto.randomUUID()
+    const { protocol, pathname } = new URL(request.url)
     const security = {
-      https: new URL(request.url).protocol === 'https:',
+      https: protocol === 'https:',
+      noindex: isUnderPath(pathname, PRIVATE_ROUTES),
       nonce,
       r2AccountId: env.R2_ACCOUNT_ID,
       analyticsOrigin: plausibleSite(templateConfig.features.analytics, env)?.origin,
