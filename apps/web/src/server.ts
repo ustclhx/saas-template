@@ -28,8 +28,8 @@ import {
   createCloudflareRateLimiter,
   createCloudflareRequestMetadata,
 } from '@saas/platform/cloudflare'
-import { AppError, isUuidV7, toErrorResponse } from '@saas/shared'
-import { log, withLogContext } from '@saas/shared/log'
+import { AppError, isPublicAppError, isUuidV7, toErrorResponse } from '@saas/shared'
+import { log, redactConsoleErrors, withLogContext } from '@saas/shared/log'
 import { createShareCardInvalidator, getFileDownload } from '@saas/storage'
 import { createCloudflareStorage } from '@saas/storage/cloudflare'
 import { createStartHandler } from '@tanstack/react-start/server'
@@ -76,6 +76,9 @@ import { guardServerFnPath } from './server/server-fn-guard.ts'
 import { templateConfig } from './server/template-config.ts'
 
 export * from './plugins.worker.gen.ts'
+
+// 框架与第三方库直接写到控制台的异常也按结构化日志的规则脱敏
+redactConsoleErrors()
 
 const startHandler = guardServerFnPath(
   createStartHandler((context) => renderPage(context, captureServerError)),
@@ -324,7 +327,7 @@ function createCloudflareWebRuntime(
             headers,
           )
         } catch (error) {
-          if (error instanceof AppError)
+          if (isPublicAppError(error))
             throw APIError.from('FORBIDDEN', { code: error.code, message: error.message })
           throw error
         }

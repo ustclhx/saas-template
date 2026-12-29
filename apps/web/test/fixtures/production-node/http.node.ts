@@ -374,15 +374,19 @@ it('serves production SSR, Server Function RPC, static assets and no-DB prerende
     expect(page.status).toBe(307)
     expect(page.headers.get('location')).toBe(`/login?redirect=${encodeURIComponent(path)}`)
   }
-  // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都原样返回框架序列化的报错，不被改成 400。
-  // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样原样返回（单测覆盖）。
+  // 函数中间件里的真实错误（文件空间中间件的参数校验失败）：带不带框架头，都由框架序列化返回，不被守卫改成 400；
+  // 内容由统一出口（server/public-error.ts）换成固定错误，不含参数校验的细节。
+  // 守卫只在框架没有给出任何 Response 时介入，不看状态码；函数代码设置的 5xx 同样不改动（单测覆盖）。
   for (const headers of [sameOrigin, { ...sameOrigin, 'x-tsr-serverFn': 'true' }]) {
     const middlewareError = await fetch(`${base}/_serverFn/${ids.get('getFileStorageUsage')}`, {
       headers,
     })
     expect(middlewareError.status).not.toBe(400)
     expect(middlewareError.headers.get('x-tss-serialized')).toBe('true')
-    expect(await middlewareError.text()).toContain('invalid_type')
+    const body = await middlewareError.text()
+    expect(body).toContain('$TSR/t/server-error')
+    expect(body).toContain('INTERNAL_ERROR')
+    expect(body).not.toContain('invalid_type')
   }
   expect(await readFile(`${root}/.output/public/index.html`, 'utf8')).toContain('</html>')
   // 只预渲染实际启用的语言：关多语言时只有默认语言首页

@@ -16,7 +16,7 @@ import {
   createNodeQueueProducer,
   createNodeRequestMetadata,
 } from '@saas/platform/node'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { createShareCardInvalidator, getFileDownload } from '@saas/storage'
 import { createNodeStorage } from '@saas/storage/node'
@@ -217,7 +217,7 @@ export async function createNodeWebProcess(
               headers,
             )
           } catch (error) {
-            if (error instanceof AppError)
+            if (isPublicAppError(error))
               throw APIError.from('FORBIDDEN', { code: error.code, message: error.message })
             throw error
           }

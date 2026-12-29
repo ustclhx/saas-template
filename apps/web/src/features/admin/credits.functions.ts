@@ -1,6 +1,6 @@
 import { CreditsError, getCreditBalance } from '@saas/credits'
 import { creditGrant } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -50,7 +50,8 @@ export const adjustCredits = createServerFn({ method: 'POST' })
       return { ok: true as const, ...result }
     } catch (error) {
       rethrowStepUpRequired(error)
-      if (!(error instanceof AppError) && !(error instanceof CreditsError)) throw error
+      // CreditsError 的错误码是固定的业务枚举，后台页面按码给提示
+      if (!isPublicAppError(error) && !(error instanceof CreditsError)) throw error
       return { ok: false as const, error: error.code }
     }
   })

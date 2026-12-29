@@ -1,6 +1,6 @@
 import { aiMessageOrder } from '@saas/ai'
 import { aiConversation, aiMessage, type Database, scoped } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
@@ -47,7 +47,7 @@ async function mutation<T>(
   } catch (error) {
     if (!(error instanceof AppError) || error.status >= 500)
       log.error('ai.conversation.failed', { error })
-    return { ok: false, error: error instanceof AppError ? error.code : 'CONVERSATION_FAILED' }
+    return { ok: false, error: isPublicAppError(error) ? error.code : 'CONVERSATION_FAILED' }
   }
 }
 

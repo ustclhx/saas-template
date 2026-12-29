@@ -8,6 +8,7 @@ import {
   type WorkflowStepEvent,
   type WorkflowStepOptions,
 } from '../workflow.ts'
+import { storedMessage } from '../workflow-failure.ts'
 import type { NodeJobEngine } from './job-engine.ts'
 import { waitForNodeWorkflowEvent } from './workflow-events.ts'
 import { jsonValue } from './workflow-json.ts'
@@ -18,6 +19,8 @@ interface StepFailure {
   message: string
   code: string | null
   status: number | null
+  /** 只在不公开的 AppError 上出现，跨步骤还原后仍不公开 */
+  expose?: false
 }
 
 type StepOutcome = { ok: true; value: JsonValue } | { ok: false; error: StepFailure }
@@ -40,7 +43,8 @@ function retryDelay(options: WorkflowStepOptions, retry: number): number {
 }
 
 function serializeFailure(value: unknown): StepFailure {
-  const error = value instanceof Error ? value : new Error(String(value))
+  // 类型、业务码与状态按原异常判断，只有写进检查点的说明换成可保存的
+  const error = value instanceof Error ? value : new Error(String(value), { cause: value })
   return {
     kind:
       error instanceof NonRetryableError
@@ -49,9 +53,10 @@ function serializeFailure(value: unknown): StepFailure {
           ? 'app'
           : 'error',
     name: error.name,
-    message: error.message,
+    message: storedMessage(error),
     code: 'code' in error && typeof error.code === 'string' ? error.code : null,
     status: error instanceof AppError ? error.status : null,
+    ...(error instanceof AppError && !error.expose && { expose: false as const }),
   }
 }
 
@@ -59,6 +64,7 @@ function restoreFailure(failure: StepFailure): Error {
   if (failure.kind === 'app')
     return new AppError(failure.code as string, failure.message, {
       status: failure.status as number,
+      ...(failure.expose === false && { expose: false }),
     })
   const error: Error =
     failure.kind === 'non-retryable'

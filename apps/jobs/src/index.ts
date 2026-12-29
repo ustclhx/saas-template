@@ -10,7 +10,8 @@ import {
   createCloudflareQueueBatch,
   createCloudflareWorkflow,
 } from '@saas/platform/cloudflare'
-import { newRequestId, withLogContext } from '@saas/shared/log'
+import { withoutDatabaseDetails } from '@saas/shared'
+import { newRequestId, redactConsoleErrors, withLogContext } from '@saas/shared/log'
 import { createCloudflareObjectDeleter, createCloudflareStorage } from '@saas/storage/cloudflare'
 import { withSentry } from '@sentry/cloudflare'
 import templateConfig from '../../../template.config.ts'
@@ -29,6 +30,9 @@ import {
   sentryOptions,
   tagJobContext,
 } from './sentry.ts'
+
+// 框架与第三方库直接写到控制台的异常也按结构化日志的规则脱敏
+redactConsoleErrors()
 
 const cloudflareJobObserver = { tagContext: tagJobContext, captureException: captureJobException }
 
@@ -146,6 +150,15 @@ const handler = {
 // SDK 会原地包装 handler；副本避免禁用路径也进入 SDK 初始化。
 const instrumented = withSentry(sentryOptions, { ...handler })
 
+/** 未捕获的异常由平台原样记进日志：Sentry 已在里层采集，抛给平台的只留错误类型 */
+async function safelyThrown<T>(handle: () => T): Promise<Awaited<T>> {
+  try {
+    return await handle()
+  } catch (error) {
+    throw withoutDatabaseDetails(error)
+  }
+}
+
 export default {
   fetch(request, env, ctx?: ExecutionContext) {
     return withLogContext({ requestId: newRequestId() }, () => {
@@ -156,13 +169,13 @@ export default {
   queue(batch, env, ctx?: ExecutionContext) {
     return withLogContext({ requestId: newRequestId(), queue: batch.queue }, () => {
       const active = sentryEnabled(env) ? instrumented : handler
-      return active.queue(batch, env, ctx)
+      return safelyThrown(() => active.queue(batch, env, ctx))
     })
   },
   scheduled(controller, env, ctx?: ExecutionContext) {
     return withLogContext({ requestId: newRequestId(), cron: controller.cron }, () => {
       const active = sentryEnabled(env) ? instrumented : handler
-      return active.scheduled(controller, env, ctx)
+      return safelyThrown(() => active.scheduled(controller, env, ctx))
     })
   },
 } satisfies ExportedHandler<Cloudflare.Env>

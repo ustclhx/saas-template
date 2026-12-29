@@ -1,4 +1,4 @@
-import { AppError } from '@saas/shared'
+import { isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { withBilling } from '../../server/feature-gates.ts'
 import { getWebRuntime } from '../../server/runtime.ts'
@@ -30,7 +30,7 @@ export const saveAdminPlanModels = createServerFn({ method: 'POST' })
       return { ok: true as const, id }
     } catch (error) {
       rethrowStepUpRequired(error)
-      if (error instanceof AppError) return { ok: false as const, error: error.message }
+      if (isPublicAppError(error)) return { ok: false as const, error: error.message }
       throw error
     }
   })

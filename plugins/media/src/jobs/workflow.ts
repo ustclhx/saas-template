@@ -11,6 +11,7 @@ import { getMediaProviders, MEDIA_MAX_FILE_BYTES, MEDIA_OUTPUT_MIME_TYPES } from
 import { createDb, dbSettingStore } from '@saas/db'
 import { getEntitlements } from '@saas/entitlements'
 import { createCloudflareWorkflowStep } from '@saas/platform/cloudflare'
+import { withoutDatabaseDetails } from '@saas/shared'
 import { type JobObserver, newRequestId, withLogContext } from '@saas/shared/log'
 import { getFileDownload, persistMediaOutputs } from '@saas/storage'
 import {
@@ -104,8 +105,9 @@ class AiMediaWorkflowBase extends WorkflowEntrypoint<MediaWorkflowEnv, AiMediaPa
             },
           })
         } catch (error) {
+          // 先上报原异常；最终失败由引擎保存，只交出错误类型
           workflowSentry.observer.captureException(error)
-          throw error
+          throw withoutDatabaseDetails(error)
         }
       },
     )

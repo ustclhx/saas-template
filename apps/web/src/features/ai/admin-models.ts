@@ -11,7 +11,7 @@ import {
 } from '@saas/ai'
 import { getMediaProviders } from '@saas/config'
 import { aiModel, type Database, dbSettingStore } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { asc, desc, eq, inArray, type SQL } from 'drizzle-orm'
 import { templateConfig } from '../../server/template-config.ts'
 import type { AdminActionScope, AdminTransaction } from '../admin/action.ts'
@@ -423,7 +423,7 @@ function savedFallbackReport(
   try {
     return modelFallbackReport({ ...primary, kind: primary.kind }, fallback, paramMap)
   } catch (error) {
-    if (error instanceof AppError && error.code === MODEL_FALLBACK_INVALID)
+    if (isPublicAppError(error) && error.code === MODEL_FALLBACK_INVALID)
       return { ...empty, errors: [{ field: 'paramsSchema', reason: error.message }] }
     throw error
   }

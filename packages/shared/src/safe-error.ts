@@ -38,6 +38,30 @@ export function safeErrorMessage(error: unknown): string {
   return dbCode ? `${errorType} ${dbCode}` : errorType
 }
 
+/**
+ * 交给平台或任务引擎保存的错误（队列与定时任务的未捕获异常、Workflow 步骤的失败原因）：
+ * 数据库异常换成只带固定错误类型、SQLSTATE 与调用栈的同名错误，其余原样返回。
+ */
+export function withoutDatabaseDetails(error: unknown): unknown {
+  if (!isDatabaseError(error)) return error
+  const safe = new Error(safeErrorMessage(error))
+  if (error instanceof Error) {
+    safe.name = error.name
+    safe.stack = [`${safe.name}: ${safe.message}`, stackFrames(error.stack)]
+      .filter(Boolean)
+      .join('\n')
+  }
+  return safe
+}
+
+/** 调用栈只留 `at ...` 帧：首行重复了 message。 */
+export function stackFrames(stack: string | undefined): string | undefined {
+  return stack
+    ?.split('\n')
+    .filter((line) => /^\s+at /.test(line))
+    .join('\n')
+}
+
 /** 广度优先查看 cause 与 errors；先找到的 SQLSTATE 优先，只有 Drizzle 查询异常时不带错误码 */
 // 查满 MAX_LINKS 个仍有未查看的关联异常、且尚未找到数据库异常时返回 unchecked
 function databaseLink(error: unknown): { code?: string; unchecked?: true } | undefined {

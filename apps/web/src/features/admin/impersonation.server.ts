@@ -45,9 +45,7 @@ function stagedCache(cache: KeyValueStore) {
         try {
           await action()
         } catch (error) {
-          log.warn('admin.auth.cache_cleanup_failed', {
-            error: error instanceof Error ? error.message : String(error),
-          })
+          log.warn('admin.auth.cache_cleanup_failed', { error })
         }
       }
     },
@@ -134,12 +132,12 @@ export async function executeAdminAuthAction(options: {
         }),
       )
       if (!native.ok) {
-        const error = (await native.json()) as { code?: string; message?: string }
-        throw new AppError(
-          error.code ?? 'ADMIN_AUTH_FAILED',
-          error.message ?? 'Auth operation failed',
-          { status: native.status },
-        )
+        const error = (await native.json()) as { code?: string }
+        // 说明文字不沿用认证库的原文；5xx 不是业务错误，不公开
+        throw new AppError(error.code ?? 'ADMIN_AUTH_FAILED', 'Auth operation failed', {
+          status: native.status,
+          expose: native.status < 500,
+        })
       }
       // 退出后必须恢复到有效的原管理员会话，不能由失效的 backup cookie 恢复权限。
       if (stopping) {

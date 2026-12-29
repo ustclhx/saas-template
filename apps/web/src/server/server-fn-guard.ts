@@ -4,7 +4,8 @@
 // TanStack Start 1.168 在请求不带 `x-tsr-serverFn: true` 时按「原始调用」处理（浏览器端调用总带这个头，
 // 无 JS 的原生表单不带）：函数返回 null、字符串等既不是 Response 也不是对象的值时原样交回，
 // 中间件链拿不到 Response，框架报 500。扫描器整页打开根布局函数的地址就会触发。这里只把「没有 Response」改回 400；
-// 框架给出的任何 Response（函数返回的 Response 或跳转、序列化结果、函数或中间件报错）都原样返回。
+// 框架给出的任何 Response（函数返回的 Response 或跳转、序列化结果、函数或中间件报错）守卫都不改动；
+// 其中未知错误的内容在序列化时已由统一出口（public-error.ts）换成固定错误。
 //
 // 地址里的函数 ID 为空或不存在时，框架直接抛错，由外层统一转成 500（扫描器常探 `/_serverFn/`、`/_serverFn//`）：
 // - ID 为空在请求中间件之前就抛出（start-server-core createStartHandler：`if (!serverFnId) throw`），中间件拦不到，

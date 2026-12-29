@@ -12,7 +12,7 @@
     "check:geo": "node scripts/check-geo.mjs",
     "typecheck": "node ../../scripts/plugins/generate.mjs && node scripts/generate-route-tree.mjs && node scripts/compile-messages.mjs && node scripts/build-content.mjs && tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.node.json && tsc -p tsconfig.neutral.json",
     "test": "node ../../scripts/plugins/generate.mjs && vitest run",
-    "test:front": "node test/front/run.mjs",
+    "test:front": "node test/front/run.mjs && node test/front/error-exit.mjs",
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test -c playwright.smoke.config.ts",
     "test:e2e:stripe": "playwright test -c playwright.stripe.config.ts",

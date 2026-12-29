@@ -5,7 +5,7 @@ import {
   submitRefundRequest,
 } from '@saas/billing'
 import { requireCapability } from '@saas/platform'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { setResponseStatus } from '@tanstack/react-start/server'
 import { z } from 'zod'
@@ -117,7 +117,7 @@ export const requestCustomerRefund = createServerFn({ method: 'POST' })
       if (error instanceof AppError && error.status === 503) setResponseStatus(503)
       return {
         ok: false as const,
-        error: error instanceof AppError ? error.code : 'REFUND_UNAVAILABLE',
+        error: isPublicAppError(error) ? error.code : 'REFUND_UNAVAILABLE',
       }
     }
   })

@@ -1,5 +1,9 @@
+import { isDatabaseError, safeErrorMessage } from '@saas/shared'
+
 /** Error/audit text may originate in a provider SDK; keep payment credentials out of persisted diagnostics. */
 export function billingErrorMessage(error: unknown, fallback = 'Billing processing failed') {
+  // 数据库异常的 message 带查询与参数，只留固定错误类型
+  if (isDatabaseError(error)) return safeErrorMessage(error)
   return (error instanceof Error ? error.message : fallback)
     .replace(/\p{Cc}/gu, ' ')
     .replace(/\b(?:sk_(?:live|test)|rk_(?:live|test)|whsec)_[A-Za-z0-9_*-]+/g, '[redacted]')

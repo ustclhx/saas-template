@@ -14,7 +14,7 @@ import { redact } from './redact.ts'
 import { reportedPath } from './route-path.ts'
 import { isDatabaseError, safeErrorMessage } from './safe-error.ts'
 
-export { isSensitiveKey, REDACTED, redact } from './redact.ts'
+export { isSensitiveKey, REDACTED, redact, redactConsoleErrors } from './redact.ts'
 
 export interface LogContext {
   readonly requestId?: string
