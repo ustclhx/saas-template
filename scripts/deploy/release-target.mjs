@@ -29,6 +29,7 @@ import { envSection, namingFromWorker } from './resources-lib.mjs'
 
 export const MAIN_CONFIG = 'apps/web/wrangler.jsonc'
 export const FRONT_CONFIG = 'apps/web/wrangler.front.jsonc'
+export const JOBS_CONFIG = 'apps/jobs/wrangler.jsonc'
 export const LIMITER_CONFIG = 'apps/web/wrangler.limiter.jsonc'
 
 /** 前置在 /api/health 响应上带的标识，值为它的构建提交；与 apps/web/src/server/front-version.ts 一致。 */
@@ -222,7 +223,7 @@ export function loadTarget({ root, environment, url, toolsRoot = root }) {
 }
 
 /** 读目标提交的一份 Worker 配置；没有这个文件时为 null。 */
-function readConfig(root, file) {
+export function readConfig(root, file) {
   const path = join(root, file)
   if (!existsSync(path)) return null
   try {
@@ -238,7 +239,7 @@ export function readLimiter(root, environment) {
   return config && { name: envSection(config, environment).name }
 }
 
-/** 前置在该环境的名称、绑定与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
+/** 前置在该环境的名称、绑定、登记的密钥名称与域名；目标提交没有前置配置（旧结构）时为 null。`declared` 为实际生效、未整理的路由条目。 */
 export function readFront(root, environment) {
   const config = readConfig(root, FRONT_CONFIG)
   if (!config) return null
@@ -247,6 +248,8 @@ export function readFront(root, environment) {
   return {
     name: section.name,
     services: section.services,
+    // wrangler 不从顶层继承 secrets
+    secrets: section.secrets?.required ?? [],
     declared: routes,
     routes: routeList({ routes }),
     domains: customDomains(routes),

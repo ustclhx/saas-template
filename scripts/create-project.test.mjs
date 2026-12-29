@@ -1448,6 +1448,15 @@ generatorTest('自托管副本不带前置 Worker，再次作为来源也能生�
         /wrangler\.front|src\/front|dist\/front|deploy-web|前置 Worker|cloudflare-only/,
         path,
       )
+    // CI 指南只留自托管自己的发布：不提 Cloudflare 的发布流程与脚本，提到的工作流都在
+    const ci = await readFile(join(target, 'docs/ci.md'), 'utf8')
+    assert.doesNotMatch(
+      ci,
+      /deploy-web|deploy-production|deploy-staging|backup-production|check-release|check-rollback|verify-activation/,
+    )
+    assert.match(ci, /`selfhost-publish\.yml` 手动发布/)
+    for (const [, name] of ci.matchAll(/`(?:\.github\/workflows\/)?([\w-]+\.yml)`/g))
+      assert.ok(paths.includes(`.github/workflows/${name}`), `docs/ci.md 提到的 ${name} 不存在`)
     // 登录类页面只讲 Cloudflare 的段落裁掉，自托管的说明留下
     const authDoc = await readFile(join(target, 'docs/04-auth-and-tenancy.md'), 'utf8')
     assert.doesNotMatch(authDoc, /前置 Worker|密钥名称|TURNSTILE_SITE_KEY|auth-pages\.project/)

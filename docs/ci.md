@@ -49,7 +49,7 @@
 - `reuse` 的条件全部满足才成立：提交恰好是一个本仓库 PR 的合并提交；该 PR head 最近一次 CI 已完成且成功；
   该次运行恰好有一个成功的 `tested-tree <T>` job；`T` 等于本次提交树。PR 合并后 main 有其他提交时自然回退 `full`。
 - 手动运行 `ci.yml` 并填 `probe_sha` 可只打印某个提交的复用判断（本次运行仍为 `full`，不部署）。
-- 被跳过的 job 不影响 workflow 结论；带预发的仓库，`deploy-staging` 只看 CI 是否成功。
+- 被跳过的 job 不影响 workflow 结论；带预发的仓库，预发部署只看 CI 是否成功。
 
 ## 3. 任务拆分与缓存
 
@@ -116,13 +116,19 @@
 
 - 每个 PR 触发的 workflow 都设 `concurrency`，PR 上 `cancel-in-progress: true`：同分支新推送（或打标签）自动取消旧运行。
 - main push 与发布调用不得被取消：按 SHA 或 `run_id` 分组，`cancel-in-progress` 只在 `pull_request` 时为真。
-  被取消的 main CI 没有成功结论，该 SHA 过不了常规发布（`live` 阶段的生产发布要求成功 CI；紧急修复只能手动触发 `deploy-production` 并填写原因来绕过 CI）。
+  被取消的 main CI 没有成功结论，该 SHA 过不了常规发布。
+<!-- cloudflare-only:start -->
+  `live` 阶段的生产发布要求成功 CI；紧急修复只能手动触发 `deploy-production` 并填写原因来绕过 CI。
+<!-- cloudflare-only:end -->
 - 固定分组且不取消时，GitHub 默认每组只保留**一个**排队中的 run，较早排队的会被较新的替换（状态为 cancelled）。
-  部署与发布（`deploy-production`、`selfhost-publish`，带预发的仓库另有 `deploy-staging`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个），
+  部署与发布类 workflow（自托管镜像是 `selfhost-publish`）因此加 `queue: max`：排队的 run 按先来后到逐个执行（最多 100 个）。
+<!-- cloudflare-only:start -->
+  Cloudflare 的发布是 `deploy-production`，带预发的仓库另有 `deploy-staging`，同样加 `queue: max`。
   连推两个 `v*` tag 时每个都部署（生产发布门禁：提交在 main 历史上并经 `production` environment 人工审批；常规发布还要求同一 SHA 有成功的 main push CI，`RELEASE_PHASE=testing` 或手动触发并填写原因的 `hotfix` 只免 CI，其余不免；带预发的仓库另要求该 SHA 有成功的 staging 部署，见 `scripts/production/check-release.mjs`）。
+<!-- cloudflare-only:end -->
   `queue: max` 不能与 `cancel-in-progress: true` 同用；actionlint 1.7.12 还不认识这个键，`.github/actionlint.yaml` 对这几个文件忽略该条。
-  `scripts/ci/workflows.test.mjs` 检查这三个 workflow 带着它。
-  `nightly`、`backup-production` 保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。
+  `scripts/ci/workflows.test.mjs` 检查部署与发布类 workflow 都带着它。
+  `nightly` 等定时任务保持默认：排队中的旧运行被新运行替换正合适（只需要最新一次）。
 
 <!-- staging-only:start -->
 - 带预发的仓库：排队按检查跑完的先后，两次合并挨得近时旧提交可能排在新提交后面。`deploy-staging` 自动发布前先比对线上版本号，
@@ -161,7 +167,7 @@
 
 | 配置 | PR CI | nightly | 其他 |
 | --- | --- | --- | --- |
-| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量（分 3 片并行）；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | `production` project 在 `deploy-production`（`v*` tag）；带预发的仓库另有 `staging` project 在 `deploy-staging` |
+| `playwright.config.ts`（默认，离线） | 否 | `e2e-full` 全量（分 3 片并行）；`e2e-multi-tenant` 开启多空间后跑 workspace、app-shell、account-switch（两者定义在可复用的 `e2e-full.yml`、`e2e-multi-tenant.yml`） | <!-- cloudflare-only:start -->`production` project 在 `deploy-production`（`v*` tag）；带预发的仓库另有 `staging` project 在 `deploy-staging`<!-- cloudflare-only:end --> |
 | `playwright.smoke.config.ts` | `e2e-smoke`（只在合并前整套检查与 main 全量） | 否 | — |
 | `playwright.subject-chat.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | — |
 | `playwright.disconnect.config.ts` | 否 | `e2e-full` 中 other configs job 的一步 | 改对话流式输出、断连或 hold 回收时本地先跑 |
@@ -262,8 +268,9 @@
 - 设置了正确的 `concurrency`（PR 取消、main 不取消）。
 - 是否引入新的串行长步骤？超过 2 分钟的步骤先考虑并行或缓存。
 - 不在公开仓库使用 `self-hosted` 或 `pull_request_target`（§8，`scripts/ci/workflows.test.mjs` 检查）；部署与发布类固定分组加 `queue: max`（§4）。
-- 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与三个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
-  - 顺序：核对数据库已应用的迁移 → 解析资源（创建前核对域名归属、旧网站会不会断开、第三方登录的密钥名称）→ `deploy-web.mjs check` 只读核对 → 构建与迁移（生产先构建；带预发的项目，预发先迁移）→ jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
+<!-- cloudflare-only:start -->
+- 生产的发布步骤（`deploy-production.yml`；带预发的项目另有 `deploy-staging.yml`）：步骤名、先后与四个发布命令都是固定写法，与 `scripts/ci/workflows.test.mjs` 里的约定逐字一致，这些步骤不带 `if`、不 `continue-on-error`；改写法时两处一起改。
+  - 顺序：核对数据库已应用的迁移 → 解析资源（创建前核对域名归属、旧网站会不会断开、第三方登录的密钥名称）→ `deploy-web.mjs check` 只读核对（含前置的密钥名称；首次切换不能同时打开运行位置）→ 构建 → `deploy-web.mjs check-build` 核对 jobs 与网站各程序的产物 → 迁移 → jobs → `deploy-web.mjs deploy` → `verify-activation.mjs` → 站点隔离 → 冒烟。
   - 定价页的价格由最后单独的 `pricing` 任务检查（`scripts/deploy/check-pricing-html.mjs`）：排在迁移、全部程序发布与冒烟之后，失败时网站已经发布、不会自动退回，也不影响再发布旧版本；修好后只重跑这个任务。它带上目标提交，开始和结束各读一次 `/api/health`，前置与主 Worker 任一不是目标提交就失败，这时重跑没有用，要重新发布目标提交。目标提交没有这个脚本时写明跳过。
   - 主 Worker 与前置谁先由 `deploy-web.mjs` 按域名归属决定，它自己等每一步健康；工作流里不另写部署 web 或等待健康的步骤。目标提交没有前置时只部署 web。计数 Worker 总在最前面部署（主 Worker 绑定的 Worker 不存在时 Cloudflare 拒绝部署）；目标提交没有它的配置时跳过，线上的留着不动。
   - 脚本取自发布工具的检出，以 `--root` 指向目标提交。`scripts/deploy/release-workflow.test.mjs` 把工作流里的命令取出来，用替身实跑两种顺序、退回旧提交与失败即停。
@@ -271,6 +278,8 @@
   - 推送标签时 GitHub 运行的是标签所指提交里的工作流。`check-release.mjs` 从 main 运行，发现那份 `deploy-production.yml` 与 main 不同就停下，`testing` 与 `hotfix` 都不能绕过；旧提交从 main 手动运行并填写标签。改了 `deploy-production.yml` 之后，之前的提交都要这样发布。
 <!-- staging-only:start -->
   - `deploy-staging.yml` 手动运行时可以填 `sha` 发布 main 历史里的旧提交。第一步先验证是完整提交号，检出后再核对 HEAD。`run-name`、`DEPLOY_SHA` 与检出的 `ref` 用同一个表达式，其余步骤都用 `DEPLOY_SHA`；`check-release.mjs` 按标题认实际部署的提交，自动发布也一样，因为它的运行记录挂在 main 当时的最新提交上。没有目标标题的只有升级前的旧记录，按 `head_sha` 认。升级合并到 main 之前的运行，不论有没有标题都不要点 Re-run，要重新发布就从 main 手动填 `sha`。
-  - 其他接收手填目标的流程：`deploy-production.yml` 填标签，先在 main 的检出里解析成提交，之后核对与部署都用解析结果；`selfhost-publish.yml` 先验证 40 位提交号与 main 历史，再检出。
 <!-- staging-only:end -->
-- 合并后核对 main 的 CI、staging 部署（带预发的仓库）与发布流水线结论。
+  - `deploy-production.yml` 手动运行时填标签：先在 main 的检出里解析成提交，之后核对与部署都用解析结果。
+<!-- cloudflare-only:end -->
+- 自托管的镜像由 `selfhost-publish.yml` 手动发布：填完整的 40 位提交号，先验证它在 main 历史里、main 的 CI 已成功，再检出。
+- 合并后核对 main 的 CI 与部署、发布流水线的结论。

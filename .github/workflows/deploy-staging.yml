@@ -156,7 +156,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node "$RELEASE_TOOLS/../deploy/resources.mjs" --env staging --apply --root "$GITHUB_WORKSPACE"
 
-      # 改动数据库之前先只读核对：域名归属、路由、数据库地区与运行位置。缺读取权限也在这里停下；
+      # 改动数据库之前先只读核对：域名归属、路由、数据库地区与运行位置、第三方登录与前置的密钥名称。缺读取权限也在这里停下；
       # 路由写入权限无法只读查出（docs/07-infrastructure.md §0）。
       - name: Check domains and Worker placement
         env:
@@ -165,11 +165,6 @@ jobs:
         run: >-
           node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check
           --env staging --url "$STAGING_URL" --root "$GITHUB_WORKSPACE"
-
-      - name: Migrate staging database
-        env:
-          MIGRATION_DATABASE_URL: ${{ secrets.STAGING_MIGRATION_DATABASE_URL }}
-        run: node "$RELEASE_TOOLS/migrate.mjs"
 
       - name: Build jobs
         env:
@@ -192,6 +187,15 @@ jobs:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_CACHED: 'postgres://app:app@127.0.0.1:1/unused'
         run: pnpm --filter @saas/web build
 
+      # 改动数据库之前核对构建产物：环境、名称、路由、运行位置，以及前置指向的主 Worker、主 Worker 绑定的计数 Worker 都与配置一致；jobs 要上传的入口文件存在、部署目标正确。
+      # 不联网，只用账号编号比对产物里写的账号；临部署前 deploy 会再核对一次。
+      - name: Check built Workers
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          node "$RELEASE_TOOLS/../deploy/deploy-web.mjs" check-build
+          --env staging --url "$STAGING_URL" --root "$GITHUB_WORKSPACE"
+
       - name: Create Sentry release and upload server source maps
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -199,6 +203,11 @@ jobs:
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
           SENTRY_RELEASE: ${{ env.DEPLOY_SHA }}
         run: bash "$RELEASE_TOOLS/../deploy/sentry-release.sh" upload
+
+      - name: Migrate staging database
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.STAGING_MIGRATION_DATABASE_URL }}
+        run: node "$RELEASE_TOOLS/migrate.mjs"
 
       - name: Deploy built jobs
         env:

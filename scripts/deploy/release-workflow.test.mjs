@@ -84,6 +84,8 @@ globalThis.fetch = async (input, init) => {
     const found = !state.owner || (service && service !== state.owner) ? [] : [{ hostname: '${HOST}', service: state.owner, zone_id: 'z', enabled: true }]
     return reply({ success: true, result: found, result_info: { page: 1, per_page: found.length && 100, count: found.length, total_count: found.length } })
   }
+  if (path === '/hyperdrive/configs/hd')
+    return ok({ origin: { host: 'ep-x-pooler.us-east-2.aws.neon.tech' } })
   if (path === '/zones/z/workers/routes')
     return ok(state.routed ? [{ pattern: '${HOST}/*', script: 'someone-else' }] : [])
   if (path === '/zones/z/dns_records') return ok(state.dns ? [{ name: '${HOST}', type: 'A' }] : [])
@@ -154,7 +156,19 @@ module.exports = () => {
 function writeCheckout(
   root,
   environment,
-  { main: mainName, front: frontName, limiter: limiterName, legacy, unresolved, oauth = [] },
+  {
+    main: mainName,
+    front: frontName,
+    limiter: limiterName,
+    legacy,
+    unresolved,
+    oauth = [],
+    frontSecrets,
+    region,
+    miswired,
+    jobsEntry = true,
+    jobsName = 'acme-jobs',
+  },
 ) {
   const db = (path, text) => {
     const file = join(root, 'packages/db', path)
@@ -180,7 +194,8 @@ function writeCheckout(
       : {
           workers_dev: false,
           preview_urls: false,
-          placement: { mode: 'off' },
+          placement: region ? { region } : { mode: 'off' },
+          ...(region && { hyperdrive: [{ binding: 'HYPERDRIVE', id: 'hd' }] }),
           durable_objects: {
             bindings: [
               { name: 'RATE_LIMITER', class_name: 'RateLimitCounter', script_name: limiterName },
@@ -196,13 +211,22 @@ function writeCheckout(
       name: 'jobs',
       env: { [environment]: { name: 'acme-jobs', ...kv } },
     })
-  } else write('wrangler.deploy.json', { name: 'web', env: { [environment]: main } })
+  } else {
+    write('wrangler.deploy.json', { name: 'web', env: { [environment]: main } })
+    write('../jobs/wrangler.jsonc', { name: 'jobs', env: { [environment]: { name: 'acme-jobs' } } })
+    write('../jobs/wrangler.deploy.json', {
+      name: 'jobs',
+      env: { [environment]: { name: jobsName } },
+    })
+  }
+  if (jobsEntry) write('../jobs/dist/index.js', '')
   write('dist/server/wrangler.json', main)
   if (legacy) return
   const front = {
     name: frontName,
     routes,
     services: [{ binding: 'MAIN', service: main.name }],
+    ...(frontSecrets && { secrets: { required: frontSecrets } }),
   }
   // 默认没有启用第三方登录：密钥名称的各种写法在 deploy-web.test.mjs 里测
   writeFileSync(
@@ -210,7 +234,10 @@ function writeCheckout(
     `export default { auth: { oauth: ${JSON.stringify(oauth)} } }\n`,
   )
   write('wrangler.front.jsonc', { name: 'web-front', env: { [environment]: front } })
-  write('dist/front/wrangler.json', front)
+  write('dist/front/wrangler.json', {
+    ...front,
+    ...(miswired && { services: [{ binding: 'MAIN', service: 'other-web' }] }),
+  })
   const limiter = { name: limiterName }
   write('wrangler.limiter.jsonc', { name: 'web-limiter', env: { [environment]: limiter } })
   write('dist/limiter/wrangler.json', limiter)
@@ -237,7 +264,7 @@ const bash = (script, options) =>
     ),
   )
 
-/** 工作流里真实的公开地址，三个发布命令都用它 */
+/** 工作流里真实的公开地址，四个发布命令都用它 */
 const publicUrl = (file) => {
   const { env: shared, jobs } = parse(readFileSync(join(ROOT, '.github/workflows', file), 'utf8'))
   const env = { ...shared, ...jobs.deploy.env }
@@ -267,6 +294,12 @@ async function release(
     deny,
     unresolved,
     oauth,
+    frontSecrets,
+    region,
+    miswired,
+    jobsEntry,
+    jobsName,
+    returned,
     serving,
     target = NEW,
     head = NEW,
@@ -286,7 +319,19 @@ async function release(
   const main = workerName('wrangler.jsonc', environment)
   const front = workerName('wrangler.front.jsonc', environment)
   const limiter = workerName('wrangler.limiter.jsonc', environment)
-  writeCheckout(root, environment, { main, front, limiter, legacy, unresolved, oauth })
+  writeCheckout(root, environment, {
+    main,
+    front,
+    limiter,
+    legacy,
+    unresolved,
+    oauth,
+    frontSecrets,
+    region,
+    miswired,
+    jobsEntry,
+    jobsName,
+  })
   const state = join(dir, 'state.json')
   const outputs = join(dir, 'outputs')
   writeFileSync(
@@ -393,6 +438,12 @@ async function release(
           output,
           rerun,
         }
+      // 只读核对之后、构建期间，另一次旧结构发布把域名交还旧主 Worker
+      if (returned && step.name === FIRST)
+        writeFileSync(
+          state,
+          JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), owner: main }),
+        )
     }
     return {
       failedAt: null,
@@ -573,6 +624,33 @@ for (const [file, environment] of [
       assert.equal(done.failedAt, null, done.output)
       assert.equal(done.writes.length, environment === 'staging' ? 1 : 0)
       assert.deepEqual(done.steps, ['migrate', 'jobs', 'limiter', 'web', 'front'])
+    })
+    test('前置缺密钥、首次切换同时打开运行位置：没有任何写操作就停下；退回旧结构照旧放行', async (t) => {
+      const frontSecrets = ['CRAWLER_TOKEN']
+      for (const owner of ['main', 'front'])
+        untouched(await run(t, { owner, frontSecrets }), FIRST, /密钥 CRAWLER_TOKEN/)
+      untouched(await run(t, { owner: 'main', region: 'aws:us-east-1' }), FIRST, /首次切换不能同时/)
+      const done = await run(t, { owner: 'front', frontSecrets, legacy: true })
+      assert.equal(done.failedAt, null, done.output)
+    })
+    test('前置的构建产物指错主 Worker：没有任何写操作就停下', async (t) => {
+      const stopped = await run(t, { owner: 'front', miswired: true })
+      untouched(stopped, 'Check built Workers', /前置构建产物.*other-web/)
+    })
+    test('jobs 的入口文件不在、解析后的配置指向别的程序：没有任何写操作就停下', async (t) => {
+      for (const [options, reason] of [
+        [{ jobsEntry: false }, /找不到 jobs 要上传的 apps\/jobs\/dist\/index\.js/],
+        [{ jobsName: 'other-jobs' }, /jobs 要部署到的 Worker 不是 acme-jobs/],
+      ])
+        untouched(await run(t, { owner: 'front', ...options }), 'Check built Workers', reason)
+    })
+    test('日常核对通过、构建期间域名回到旧主 Worker：迁移与 jobs 已执行，但不部署任何网站程序', async (t) => {
+      const region = 'aws:us-east-1'
+      const stopped = await run(t, { owner: 'front', region, returned: true })
+      assert.equal(stopped.failedAt, DEPLOY, stopped.output)
+      assert.match(stopped.output, /首次切换不能同时打开运行位置.*"mode": "off"/)
+      assert.match(stopped.output, /数据库迁移与 jobs 若已执行，不受影响/)
+      assert.deepEqual(stopped.steps, ['migrate', 'jobs'])
     })
     test('误合并：旧主 Worker 还用自己的公开地址服务、固定域名没有归属，没有任何写操作就停下', async (t) => {
       const kv = [

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { isMain } from '../../../scripts/lib/is-main.mjs'
 import { EvalConfigError, EXIT, safeErrorMessage } from './errors.ts'
 import { EXIT_MEANINGS } from './report.ts'
 import { MAX_CONCURRENCY, type RunDeps, type RunOptions, runEval } from './runner.ts'
@@ -174,7 +174,7 @@ export async function main(
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   // 不用 --env-file-if-exists（Node 22.9 起才有）：loadEnvFile 自 Node 21.7 可用，且不输出任何值
   const envFile = join(REPO_ROOT, '.env.local')
   if (existsSync(envFile)) process.loadEnvFile(envFile)
