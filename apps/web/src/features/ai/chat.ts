@@ -450,6 +450,8 @@ export async function startWorkspaceChat(
       const selected = chain.selected()
       return selected && faultMode ? { ...selected, continuation: false } : selected
     },
+    attempted: chain.attempted,
+    logContext: { messageId: assistantId },
     displayReasoning: textConfig.reasoning.display,
     inputTokens,
     tokensPerChar,

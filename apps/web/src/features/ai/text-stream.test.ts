@@ -5,6 +5,7 @@ import {
 } from '@saas/ai'
 import { AppError } from '@saas/shared'
 import {
+  APICallError,
   type LanguageModel,
   readUIMessageStream,
   simulateReadableStream,
@@ -368,6 +369,80 @@ describe('idle heartbeat', () => {
     await reading
     expect(parts.at(-1)).toBe('error')
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('上游失败日志与错误码', () => {
+  it('耗时只算最后请求的候选；等待时被停止记为不再重试', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const controller = new AbortController()
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          // 前面的候选先用掉 200 毫秒，最后一个候选刚开始就失败
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          throw new TypeError('fetch failed')
+        },
+      })
+      const result = start(model, {
+        controller,
+        attempted: () => ({ modelKey: 'backup', provider: 'p', startedAt: Date.now() }),
+        retryDelay: async () => controller.abort(),
+      })
+      expect(await result.done).toMatchObject({ status: 'aborted' })
+      const failures = warn.mock.calls.map(([line]) => JSON.parse(String(line)))
+      expect(failures).toEqual([expect.objectContaining({ modelKey: 'backup', retrying: false })])
+      expect(failures[0].durationMs).toBeLessThan(200)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('每次失败记状态、服务商、耗时与是否重试，不带请求和响应内容；最终错误给出服务商错误码', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          throw new APICallError({
+            message: 'SECRET-MESSAGE',
+            url: 'https://provider.example/v1',
+            requestBodyValues: { prompt: 'SECRET-PROMPT' },
+            responseBody: 'SECRET-BODY',
+            statusCode: 500,
+          })
+        },
+      })
+      const result = start(model, {
+        logContext: { messageId: 'reply' },
+        attempted: () => ({ modelKey: 'main', provider: 'deepseek', startedAt: Date.now() }),
+      })
+      const body = await result
+        .toUIMessageStreamResponse({
+          metadata: { messageId: 'reply', conversationId: 'conversation' },
+          headers: {},
+        })
+        .text()
+      expect(await result.done).toMatchObject({ status: 'failed' })
+      expect(body).toContain('AI_PROVIDER_ERROR')
+      const lines = warn.mock.calls.map(([line]) => String(line))
+      expect(lines.join('') + body).not.toContain('SECRET')
+      const failures = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+      expect(failures.map((line) => line.retrying)).toEqual([true, true, false])
+      expect(failures[0]).toMatchObject({
+        event: 'ai.chat.model_failed',
+        messageId: 'reply',
+        provider: 'deepseek',
+        modelKey: 'main',
+        errorCode: 'AI_APICallError',
+        statusCode: 500,
+        retryable: true,
+        durationMs: expect.any(Number),
+        attempt: 0,
+        hasOutput: false,
+      })
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

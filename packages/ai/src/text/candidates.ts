@@ -1,6 +1,7 @@
 import { AppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { type LanguageModel, wrapLanguageModel } from 'ai'
+import { textErrorFields } from '../failover/text-error.ts'
 import type { ModelCandidate } from '../models.ts'
 import { textModelConfig } from './budget.ts'
 import { getTextProviderCapabilities, resolveTextThinking } from './capabilities.ts'
@@ -28,11 +29,19 @@ export interface SelectedTextCandidate {
   readonly continuation: boolean
 }
 
+/** 最近一次发起的候选调用，供失败日志标明服务商与耗时。 */
+export interface TextCandidateAttempt {
+  readonly modelKey: string
+  readonly provider: string
+  readonly startedAt: number
+}
+
 export interface TextCandidateChain {
   /** 交给 streamText / generateText 的模型 */
   readonly model: FallbackLanguageModel
   /** 最近一次调用实际使用的候选；尚未调用或全部失败时为 undefined */
   selected(): SelectedTextCandidate | undefined
+  attempted(): TextCandidateAttempt | undefined
   /**
    * 调用前确认至少有一个候选的服务商已配置（按顺序构造到第一个成功为止）；全部未配置时抛出主候选的
    * AI_PROVIDER_NOT_CONFIGURED，让调用方在预扣前拒绝，与接入备用前的行为一致。
@@ -100,14 +109,30 @@ export function createTextCandidateChain(options: TextCandidateChainOptions): Te
     if ('error' in entry) throw entry.error
     return entry.model
   }
+  let attempt: TextCandidateAttempt | undefined
   const model = fallbackLanguageModel(
     options.candidates.map((candidate, index) => ({
       key: candidate.key,
       create: () => build(index),
     })),
     {
-      onFallback: (event) => {
-        log.warn('ai.text.failover', { ...options.logContext, ...event })
+      onAttempt: (key) => {
+        attempt = {
+          modelKey: key,
+          provider: options.candidates.find((item) => item.key === key)?.provider ?? 'unknown',
+          startedAt: Date.now(),
+        }
+      },
+      onFallback: (event, error) => {
+        log.warn('ai.text.failover', {
+          ...options.logContext,
+          ...event,
+          ...textErrorFields(error),
+          // 未配置的服务商没有发起调用，不记耗时
+          ...(attempt?.modelKey === event.from
+            ? { provider: attempt.provider, durationMs: Date.now() - attempt.startedAt }
+            : {}),
+        })
         options.onFallback?.(event)
       },
       ...(options.onSelected ? { onSelected: options.onSelected } : {}),
@@ -115,6 +140,7 @@ export function createTextCandidateChain(options: TextCandidateChainOptions): Te
   )
   return {
     model,
+    attempted: () => attempt,
     selected() {
       const index = options.candidates.findIndex((item) => item.key === model.selectedKey)
       const candidate = options.candidates[index]
