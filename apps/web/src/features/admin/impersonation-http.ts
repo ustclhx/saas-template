@@ -8,8 +8,24 @@ import { executeAdminAuthAction } from './impersonation.server.ts'
 import { assertRealSession, isSensitiveAuthPath } from './impersonation.ts'
 import { executeAdminWorkspaceRestore } from './workspaces.server.ts'
 
+/**
+ * 整个 `/api/auth/` 的入口。处理过程同时登记到后台：访客中途断开（关标签页、断网）时照样做完，
+ * 不会停在有账号、没个人空间或没到账的中间状态。响应与出错方式不变，不区分具体路径。
+ */
+export function handleAuthRequest(request: Request, runtime: WebRuntime): Promise<Response> {
+  const work = processAuthRequest(request, runtime)
+  // 出错由调用方照常处理，后台这一份只等它结束
+  runtime.background?.waitUntil(
+    work.then(
+      () => undefined,
+      () => undefined,
+    ),
+  )
+  return work
+}
+
 /** 原生 admin HTTP 接口也经过事务包装，不能通过直接请求绕过审计或模拟限制。 */
-export async function handleAuthRequest(request: Request, runtime: WebRuntime) {
+async function processAuthRequest(request: Request, runtime: WebRuntime): Promise<Response> {
   const { db, auth } = runtime
   const path = new URL(request.url).pathname.slice('/api/auth'.length)
   try {

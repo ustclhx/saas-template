@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   subscription: vi.fn(),
   credits: vi.fn(),
   cleanup: vi.fn(),
+  claims: vi.fn(),
   heartbeat: vi.fn(),
   workspace: vi.fn(),
   deletion: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@saas/billing', async (original) => ({
   runSubscriptionReconciliation: mocks.subscription,
   runCreditReconciliation: mocks.credits,
   clearResolvedRefundContacts: mocks.cleanup,
+  cleanupSignupBonusIpClaims: mocks.claims,
   claimDailyRun: mocks.claim,
   checkDailyRuns: mocks.check,
 }))
@@ -143,6 +145,7 @@ beforeEach(() => {
   for (const run of [mocks.expiration, mocks.annual, mocks.hold, mocks.subscription, mocks.credits])
     run.mockResolvedValue({ processed: 0, failures: [] })
   mocks.cleanup.mockResolvedValue({ cleared: 0 })
+  mocks.claims.mockResolvedValue({ cleared: 0 })
   dailyRun = fakeDailyRun()
   mocks.claim.mockResolvedValue(dailyRun)
   mocks.check.mockResolvedValue(undefined)
@@ -156,6 +159,7 @@ describe('billing jobs', () => {
     expect(mocks.expiration).toHaveBeenCalledOnce()
     expect(mocks.hold).toHaveBeenCalledOnce()
     expect(mocks.credits).toHaveBeenCalledOnce()
+    expect(mocks.claims).toHaveBeenCalledOnce()
     expect(mocks.runtime).not.toHaveBeenCalled()
     expect(mocks.annual).not.toHaveBeenCalled()
     expect(mocks.compensation).not.toHaveBeenCalled()
@@ -193,20 +197,23 @@ describe('billing jobs', () => {
           // 数据库时钟取调用时的真实时间，对照任务拿到的应用时间
           verdicts.push([name, checkBulkJobTime({ appNow: nowOf(args), dbNow: new Date() }).ok])
           vi.setSystemTime(Date.now() + BULK_JOB_MAX_CLOCK_SKEW_MS + 60_000)
-          return name === 'cleanup' ? { cleared: 0 } : { processed: 0, failures: [] }
+          return name === 'cleanup' || name === 'claims'
+            ? { cleared: 0 }
+            : { processed: 0, failures: [] }
         }
       const second = (args: unknown[]) => args[1] as Date
       mocks.expiration.mockImplementation(slowJob('expiration', second))
       mocks.annual.mockImplementation(slowJob('annual', second))
       mocks.hold.mockImplementation(slowJob('hold', second))
       mocks.cleanup.mockImplementation(slowJob('cleanup', second))
+      mocks.claims.mockImplementation(slowJob('claims', second))
       mocks.subscription.mockImplementation(
         slowJob('subscription', (args) => (args[2] as { now: () => Date }).now()),
       )
       for (const cron of [BILLING_HOURLY_CRON, BILLING_RETRY_CRON, BILLING_DAILY_CRON])
         await runBillingSchedule(cron, env)
       expect(verdicts.map(([name]) => name).sort()).toEqual(
-        ['annual', 'cleanup', 'expiration', 'hold', 'subscription'].sort(),
+        ['annual', 'claims', 'cleanup', 'expiration', 'hold', 'subscription'].sort(),
       )
       expect(verdicts.filter(([, ok]) => !ok)).toEqual([])
     } finally {
@@ -217,6 +224,7 @@ describe('billing jobs', () => {
     const daily = BILLING_JOBS.filter((job) => job.cron === BILLING_DAILY_CRON).map((job) => job.id)
     expect(daily).toEqual([
       'refund_contact_cleanup',
+      'signup_bonus_ip_claim_cleanup',
       'credit_reconciliation',
       'subscription_reconciliation',
     ])
@@ -286,6 +294,7 @@ describe('billing jobs', () => {
     await expect(runBillingSchedule(BILLING_DAILY_CRON, env)).rejects.toThrow()
     expect(finished()).toEqual({
       refund_contact_cleanup: 'stopped',
+      signup_bonus_ip_claim_cleanup: 'completed',
       subscription_reconciliation: 'failed',
       credit_reconciliation: 'completed',
     })
@@ -607,11 +616,13 @@ describe('daily run record', () => {
     await runJobsSchedule(BILLING_DAILY_CRON, new Date('2026-12-11T04:00:00Z'), env)
     expect(mocks.claim).toHaveBeenCalledWith(db, '2026-12-11', [
       'refund_contact_cleanup',
+      'signup_bonus_ip_claim_cleanup',
       'credit_reconciliation',
       'subscription_reconciliation',
     ])
     expect(recorded()).toEqual([
       ['refund_contact_cleanup', 'stopped'],
+      ['signup_bonus_ip_claim_cleanup', 'completed'],
       ['credit_reconciliation', 'completed'],
       ['subscription_reconciliation', 'incomplete'],
     ])
@@ -645,6 +656,7 @@ describe('daily run record', () => {
     await expect(daily()).rejects.toThrow('Billing jobs failed')
     expect(recorded()).toEqual([
       ['refund_contact_cleanup', 'incomplete'],
+      ['signup_bonus_ip_claim_cleanup', 'completed'],
       ['credit_reconciliation', 'failed'],
       ['subscription_reconciliation', 'completed'],
     ])

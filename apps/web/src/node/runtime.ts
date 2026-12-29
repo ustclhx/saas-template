@@ -206,6 +206,7 @@ export async function createNodeWebProcess(
       createWebAuth(config, database, {
         cache: secondaryCache,
         rateLimiter: cache.rateLimiter,
+        background,
         clientIp: requestMeta.clientIp,
         sendEmail: createQueueAuthEmailSender({
           queue: emailQueue,

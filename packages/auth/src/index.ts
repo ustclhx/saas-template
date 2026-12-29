@@ -1,3 +1,4 @@
+export type { OnAccountActive } from './account-active.ts'
 export { ACCOUNT_SWITCHED, ACCOUNT_USER_HEADER } from './account-user.ts'
 export { assertAccountUser } from './account-user-guard.ts'
 export {

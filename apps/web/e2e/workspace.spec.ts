@@ -37,7 +37,10 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   const ownerEmail = `team-${key}@example.com`
   await page.goto('/account')
   await page.waitForLoadState('networkidle')
-  await page.getByRole('button', { name: 'Send verification email' }).click()
+  await page
+    .getByRole('region', { name: message('account_verification_heading') })
+    .getByRole('button')
+    .click()
   await expect(
     page.getByText('Verification email sent. Check your inbox and open the link.'),
   ).toBeVisible()

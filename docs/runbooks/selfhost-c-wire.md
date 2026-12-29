@@ -21,18 +21,19 @@ Cloudflare 的邮件 enum/helper 为 log/resend/cloudflare，不加载任何 Nod
 
 ## 观测与停机
 
-web 构建先生成 Nitro 输出，再将其入口改为 `application.mjs`，独立编译早期 bootstrap
-为 `index.mjs`；启动命令仍为 `pnpm start:node`。jobs 的 `index.node.ts` 同样先初始化
+web 的 Nitro 输出入口为 `application.mjs`，另外独立编译早期 bootstrap 为 `index.mjs`；启动命令仍为 `pnpm start:node`。jobs 的 `index.node.ts` 同样先初始化
 observer，再动态导入 runtime，esbuild splitting 保留加载顺序。复制部署产物时必须保留
 整个 `.output/server` 和 traced node_modules，不能只复制单个入口。preview 导入无配置、
 资源池、SDK 初始化或 signal 副作用。
 
-web 的三个 bundle 各有自己的日志 ALS 与 AppError 类。桥接传当前调用点的身份快照，
-在产生错误的 bundle 内识别 AppError，再在 observer bundle 内按原对象缓存安全错误摘要；
+web 的 HTTP 入口与页面代码在同一遍构建里编译，共用一份 AppError、日志 ALS、请求运行时与
+进程内登记表，业务错误按原定状态码与机器码返回；`build:node` 末尾的
+`check-node-duplicates.mjs` 核对本仓库的每个源文件只进入一个产物文件。只有 bootstrap 单独打包，
+有自己的日志 ALS 与 AppError 类：桥接传当前调用点的身份快照，在应用内识别 AppError，
+再在 bootstrap 内按原对象缓存安全错误摘要；
 保留低于 500 的过滤、机器码、源码 frame 和同对象去重。runtime 包装复制属性描述符，
 保持 getter 惰性及 own/enumerable，文件 handler 展开依赖仍能读到 db/auth。
-Node envelope 沿用 adapter 白名单，受信任资源错误在 Nitro/SSR 边界重建为调用方 AppError，
-保留 S3 502/机器码，避免文件响应吞错时退化成 INTERNAL_ERROR。异常文本的最后安全边界
+Node envelope 沿用 adapter 白名单。异常文本的最后安全边界
 只在 Sentry 发送路径：Node beforeSend 白名单移除任意异常 message/stack/cause 原文，
 保留安全机器码与结构化源码 frame。shared redact 的日志路径继续保留原有
 name/message/stack/cause 与按字段名脱敏，CF/shared 日志回归保持原样。

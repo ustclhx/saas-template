@@ -18,6 +18,7 @@ import {
   planPrice,
   probeBulkJob,
   refundRequest,
+  signupBonusIpClaim,
   subscription,
 } from '@saas/db'
 import {
@@ -31,6 +32,7 @@ import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, min, or, sql } 
 import { type CronOptions, type CronResult, recordFailure } from './cron-failure.ts'
 import { type CronScope, workspaceScope } from './cron-scope.ts'
 import { grantSubscriptionMonth, lockWorkspaceBilling, subscriptionMonthAnchor } from './events.ts'
+import { SIGNUP_BONUS_NETWORK_WINDOW_DAYS } from './signup.ts'
 
 export type { CronFailure, CronOptions, CronResult } from './cron-failure.ts'
 export type { CronScope } from './cron-scope.ts'
@@ -401,5 +403,53 @@ export async function clearResolvedRefundContacts(
       cap,
       outOfRange,
     }),
+  }
+}
+
+/** 同网络计数窗口 30 天，多留 5 天；最小保留期不得短于窗口，否则名额会提前释放 */
+export const SIGNUP_BONUS_IP_CLAIM_RETENTION_DAYS = 35
+export const SIGNUP_BONUS_IP_CLAIM_CLEANUP_CAP = 1000
+
+/** 删除过了保留期的注册赠送网段摘要，按发放时间最早优先；截止以数据库时钟为准 */
+export async function cleanupSignupBonusIpClaims(
+  db: Database,
+  now = new Date(),
+  {
+    retentionDays = SIGNUP_BONUS_IP_CLAIM_RETENTION_DAYS,
+    cap = SIGNUP_BONUS_IP_CLAIM_CLEANUP_CAP,
+    // 仅供测试收窄范围，空数组什么也不选（scripts/check-cleanup-scope.mjs）
+    userIds,
+  }: { retentionDays?: number; cap?: number; userIds?: readonly string[] } = {},
+) {
+  const { dbNow, outOfRange } = await probeBulkJob(
+    db,
+    sql`select count(*) from ${signupBonusIpClaim} where ${signupBonusIpClaim.createdAt}<${bulkJobFloorSql}`,
+  )
+  const cutoff = cutoffBefore(dbNow, retentionDays * 86_400_000)
+  const verdict = checkBulkJobTime({
+    appNow: now,
+    dbNow,
+    cutoffs: [{ at: cutoff, minRetentionMs: SIGNUP_BONUS_NETWORK_WINDOW_DAYS * 86_400_000 }],
+  })
+  if (!verdict.ok) return { cleared: 0, guard: bulkJobSkipped(verdict.reason) }
+  const candidates = db
+    .select({ userId: signupBonusIpClaim.userId })
+    .from(signupBonusIpClaim)
+    .where(
+      and(
+        sql`${signupBonusIpClaim.createdAt} >= ${bulkJobFloorSql}`,
+        sql`${signupBonusIpClaim.createdAt} < ${cutoff.toISOString()}::timestamptz`,
+        workspaceScope(signupBonusIpClaim.userId, userIds),
+      ),
+    )
+    .orderBy(asc(signupBonusIpClaim.createdAt), asc(signupBonusIpClaim.userId))
+    .limit(cap)
+  const cleared = await db
+    .delete(signupBonusIpClaim)
+    .where(inArray(signupBonusIpClaim.userId, candidates))
+    .returning({ userId: signupBonusIpClaim.userId })
+  return {
+    cleared: cleared.length,
+    guard: bulkJobOutcome({ processed: cleared.length, cap, outOfRange }),
   }
 }

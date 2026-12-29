@@ -174,3 +174,22 @@ export const creditDailyClaim = pgTable(
 )
 
 export type CreditDailyClaim = typeof creditDailyClaim.$inferSelect
+
+/**
+ * 注册赠送的同网络计数：只存网段的带密钥摘要（billing 的 signup-network.ts），不存 IP。
+ * 不建外键：删号后记录仍占名额，到保留期由每日任务删除（@saas/billing cron.ts）。
+ */
+export const signupBonusIpClaim = pgTable(
+  'signup_bonus_ip_claim',
+  {
+    userId: uuid('user_id').primaryKey(),
+    netHash: text('net_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('signup_bonus_ip_claim_net_time_idx').on(t.netHash, t.createdAt),
+    index('signup_bonus_ip_claim_created_at_idx').on(t.createdAt, t.userId),
+  ],
+)
+
+export type SignupBonusIpClaim = typeof signupBonusIpClaim.$inferSelect

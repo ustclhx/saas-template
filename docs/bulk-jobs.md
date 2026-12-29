@@ -25,7 +25,7 @@
 - **计费任务结果日志**：每个计费子任务结束记录 `billing.job_finished`（任务、`outcome`、`counts` 处理量、耗时）。`counts` 只含结果里的数字字段（如清理的 `cleared`、对账的 `processed`）、数组的条数（如 `failures`）和防护已处理数 `guardProcessed`，不带订阅、空间或用户编号。
   `failed` 为抛错或有失败条目（与「Billing jobs failed」汇总同一口径）；`stopped` 为本轮没做完、剩余留到下一轮
   （时间防护跳过整轮，到达每轮上限，或订阅对账到了时限；只跳过区间外个别行的不算）；其余为 `completed`。
-- **每日计费触发器的顺序**：只访问本地库的 `refund_contact_cleanup`、`credit_reconciliation` 在前，要逐条读取支付平台的
+- **每日计费触发器的顺序**：只访问本地库的 `refund_contact_cleanup`、`signup_bonus_ip_claim_cleanup`、`credit_reconciliation` 在前，要逐条读取支付平台的
   `subscription_reconciliation` 在最后（`apps/jobs/test/billing.unit.test.ts` 守住）。订阅对账整段最多 8 分钟、
   单次远端调用最多 20 秒，没处理完的下一轮从停下的位置接着做。
 - **每日计费任务的运行记录**：每个 UTC 日在 `billing_daily_run` 写一行，同一天只有一轮在运行。抛错、到时限、被平台中断或没有触发都算
@@ -55,6 +55,7 @@ staging / production 的 `CRON_PROFILE=reduced` 合并为 `*/30`；「十分钟�
 | `subscription_reconciliation` | 每日 04:00 | PayPal 到期订阅调平台取消；其余只读同步 | 50 次外部取消 | 整段 8 分钟、单次远端调用 20 秒；偏差超过 5 分钟时只同步不取消；`current_period_end` 早于下限的订阅不取消并告警；平台已续费的只同步；同一账期只发一次取消，结果不明不重发 | `packages/billing/src/subscription-reconciliation.ts` |
 | `credit_reconciliation` | 每日 04:00 | 对账失败的运维告警（与 `subscription_reconciliation` 共用） | 10 条明细告警，其余合并为 1 条汇总 | sourceId 为 `reconciliation:<UTC 日>:<序号>` 与 `…:summary`，当天重跑不重复发送；查不到的订阅、待核对的取消另有自己的通知，每类同样 ≤10 条明细 + 1 条汇总 | `apps/jobs/src/billing.ts` |
 | `refund_contact_cleanup` | 每日 04:00 | 清空已结束退款申请的联系邮箱（PII） | 500 条联系邮箱 | 截止 = 数据库时钟 − 30 天（最小 1 天）；完成时间早于下限的行不清空并告警 | `packages/billing/src/cron.ts` |
+| `signup_bonus_ip_claim_cleanup` | 每日 04:00 | 删除注册赠送同网络计数用的网段摘要 | 1000 条网段摘要 | 截止 = 数据库时钟 − 35 天（最小 30 天，不短于计数窗口）；偏差 ≤5 分钟；`created_at` 早于下限的行不删除并告警 | `packages/billing/src/cron.ts` |
 | `agents-retention` | Durable Object alarm（web，每个 agent 对话实例） | 超过保留期的 agent 对话归档并 `destroy()` 实例存储 | 1 个会话（每次 alarm） | `retentionDays` 最小 1 天；数据库时钟基准、偏差 ≤5 分钟；`updatedAt` 早于下限或在未来的不删除，6 小时后重查并告警 | `plugins/agents/src/core/lifecycle.ts` |
 | `rate-limit-window` | Durable Object alarm（限流计数 Worker，每个「策略 + 键」一个实例） | 限流窗口结束后清空该实例的计数 | 1 个键的计数（每次 alarm） | 只清空已到期的窗口；触发时窗口还没结束（例如刚开了新窗口）就改到窗口结束再清。数据只有计数与到期时间，最长保留一个窗口（60 秒） | `packages/platform/src/cloudflare/rate-limit-counter.ts` |
 | `node-queue-cleanup` | **未调度**（Node 运维入口占位） | 删除终态队列批次、消息、死信与 workflow 事件 | 1000 个终态批次（workflow 事件清理另限 1000 个 workflow） | 保留期 ≥1 小时（参数校验）；`finished_at` 早于下限的批次不删除；接入调度时补整轮防护 | `packages/platform/src/node/job-maintenance.ts` |

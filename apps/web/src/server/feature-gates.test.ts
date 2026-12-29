@@ -8,12 +8,24 @@ const mocks = vi.hoisted(() => ({
     credits: { enabled: false },
     ai: { text: { enabled: false } },
   },
-  auth: vi.fn((_env: unknown, _db: unknown, deps: CreateAuthDeps) => deps),
-  grant: vi.fn(),
+  auth: vi.fn((_env: unknown, _db: unknown, deps: CreateAuthDeps) => ({
+    ...deps,
+    handler: async () => {
+      deps.onAccountActive?.({ id: 'user' })
+      return new Response('signed in')
+    },
+  })),
+  grant: vi.fn(async () => ({ status: 'disabled' })),
 }))
 vi.mock('./template-config.ts', () => ({ templateConfig: mocks.template }))
-vi.mock('@saas/auth', () => ({ createAuth: mocks.auth }))
-vi.mock('@saas/billing', () => ({ grantSignupBonus: mocks.grant }))
+vi.mock('@saas/auth', () => ({
+  createAuth: mocks.auth,
+  findPersonalWorkspace: async () => ({ id: 'user', deletedAt: null }),
+}))
+vi.mock('@saas/billing', () => ({
+  grantSignupBonus: mocks.grant,
+  signupNetworkHash: async () => 'network',
+}))
 vi.mock('@tanstack/react-start', () => ({
   createMiddleware: () => ({ server: (handler: unknown) => handler }),
 }))
@@ -48,18 +60,26 @@ it('resolves workspace membership seats without billing plans or seed when billi
   expect(sql.unsafe).not.toHaveBeenCalled()
 })
 
-it('keeps authentication configured and skips default credit grants after email verification', async () => {
-  const deps = createWebAuth(
+it('积分关闭时登录照常，注册赠送按 0 处理', async () => {
+  const auth = createWebAuth(
     { APP_URL: 'https://example.test', BETTER_AUTH_SECRET: 'fixture' },
     {} as Database,
-    { sendEmail: vi.fn() },
-  ) as unknown as CreateAuthDeps
-  expect(deps.config).toBe(mocks.template)
-  await deps.onEmailVerified?.({ id: 'user', email: 'user@example.test' })
-  expect(mocks.grant).not.toHaveBeenCalled()
+    { sendEmail: vi.fn(), clientIp: '203.0.113.9' },
+  )
+  expect((auth as unknown as CreateAuthDeps).config).toBe(mocks.template)
+  const signIn = async () => {
+    const response = await auth.handler(new Request('https://example.test/api/auth/sign-in/email'))
+    expect(await response.text()).toBe('signed in')
+  }
+  await signIn()
+  expect(mocks.grant).toHaveBeenLastCalledWith(
+    expect.objectContaining({ userId: 'user', auto: true, config: { signupBonusCredits: 0 } }),
+  )
   mocks.template.credits.enabled = true
-  await deps.onEmailVerified?.({ id: 'user', email: 'user@example.test' })
-  expect(mocks.grant).toHaveBeenCalledOnce()
+  await signIn()
+  expect(mocks.grant).toHaveBeenLastCalledWith(
+    expect.objectContaining({ config: mocks.template.billing }),
+  )
 })
 
 it('denies disabled billing and credits entrypoints with 404', () => {

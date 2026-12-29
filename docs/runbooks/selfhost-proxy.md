@@ -48,6 +48,10 @@ web 只使用 TCP peer 和经过可信边界的 XFF，从右向左找到第一�
 `CF-Connecting-IP` 或 `Forwarded` 当身份。边缘代理必须覆盖不可信转发头。Traefik 公网
 entrypoint 保持 `forwardedHeaders.insecure=false`，没有上游代理时不设置 trustedIPs；
 前面还有代理时只列出其确切地址并验证整条链。不要把任意客户端列入 trustedIPs。
+
+配错的后果不只是防刷：同一网络的注册赠送份数（默认 30 天内 3 份）也按这里解析出的地址计。没有列出真实代理时，
+全站访客都被算成代理自己的网络，前几个新用户之后就没人能领到。接好后用两个不同网络各登录一次，
+确认 `session.ip_address` 是各自的公网地址；不能马上配好时，先在后台「运行时设置」把份数留空。
 依据 [Traefik entrypoints](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/)。
 
 ## 2. Dokploy / Traefik

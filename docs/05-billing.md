@@ -4,7 +4,7 @@
 
 - **订阅套餐**（`plan.type='subscription'`）：按月/年付费，**每月**发放一批积分（年付也按月发放，见 §4「年付按月发放」），并解锁一组权益（可用模型、并发数、席位等）。
 - **积分包**（`plan.type='credit_pack'`）：一次性购买，发放一批有效期较长的积分，不改变权益（或只附加少量权益）。
-- **免费档**：`plan.key='free'`，无需支付记录；注册赠送积分 `signupBonusCredits`（用户领取时触发邮箱验证，验证完成后才发放，见 §4「注册赠送防刷」）。
+- **免费档**：`plan.key='free'`，无需支付记录；注册赠送积分 `signupBonusCredits`（邮箱已验证的新用户登录后自动发放，见 §4「注册赠送防刷」）。
 - 币种：模板默认单币种（`billing.currency`），多币种作为后续扩展（`plan_price` 已按 currency 建模）。
   Stripe Checkout 显式传 `adaptive_pricing: { enabled: false }`，买家所在地不会改变扣款币种；
   回调中出现非 USD 金额时 `money()` 抛出 `BILLING_CURRENCY_MISMATCH`，见 §3「不可重试的失败」。
@@ -285,7 +285,7 @@ from billing_daily_run order by day desc limit 7
 | 年付：首月 | `subscription` | `{payment.id}:0` | 发放日 + 1 个月 + 宽限（`rollover=false`） |
 | 年付：第 2–12 月 | `subscription` | `{payment.id}:{n}`（n=1..11） | 同上；由 Cron 发放 |
 | 购买积分包 | `purchase` | `payment.id` | `credit_expiry_days`（如 365 天）或永久 |
-| 注册赠送 | `signup` | `sha256(规范化邮箱)` | 配置项；领取并完成邮箱验证后发放到个人空间 |
+| 注册赠送 | `signup` | `sha256(规范化邮箱)` | 永久；邮箱已验证的新用户登录后自动发放到个人空间 |
 | 管理员调整 | `admin` | `audit_log.id` | 管理员指定 |
 | 退款返还（AI 失败以外的人工返还） | `refund` | 关联 id | 同原批次 |
 
@@ -301,9 +301,13 @@ from billing_daily_run order by day desc limit 7
 - 订阅取消（周期末生效）期间照常按月发放，进入终止状态后停止；退款时按 §「退款与争议」处理该 `payment.id` 下的批次：全额退款回收剩余积分并停止后续发放，部分退款按未退款份额保留并按该份额继续发放。
 
 ### 注册赠送防刷
-- **领取触发验证**：注册时不强制验证邮箱（04-auth「登录方式」）。未验证的用户在应用内看到「验证邮箱领取 N 积分」入口，点击后发送验证邮件；在**邮箱验证完成**时发放（Better Auth `emailVerification.afterEmailVerification`）。第三方登录的邮箱被视为已验证时（Google 返回 `email_verified=true`，且邮箱是 `@gmail.com` / `@googlemail.com`，或 ID token 的 `hd`（Workspace 托管域）与邮箱域名一致，见 04-auth「第三方登录与同邮箱关联」），注册后直接发放，无需领取；其他第三方登录账号与邮箱密码账号一样先验证邮箱。站点同时开启邮箱密码登录（`auth.emailPassword`）和 `auth.requireEmailVerification` 时，注册即发送验证邮件，验证完成后直接发放。
+- **何时发放**：登录、注册或验证邮箱的响应确定之后，由 `apps/web/src/server/auth.ts` 统一处理：个人空间缺失先补建，再调用 `grantSignupBonus`。邮箱已验证的新用户不分登录方式都会自动到账（第三方登录的邮箱何时算已验证，见 04-auth「第三方登录与同邮箱关联」）；未验证的用户在「个人资料与安全」页点「发送验证邮件」，点开链接即到账。站点同时开启邮箱密码登录（`auth.emailPassword`）和 `auth.requireEmailVerification` 时，注册即发送验证邮件。
+- **只处理新账号**：`user.signup_bonus_auto_eligible` 为 true 才自动检查。已发放、已领过、同网络份数已满、未启用赠送、个人空间已删除时清为 false，以后登录不再查；未验证、黑名单、取不到网络或出错时保留，下次登录再试。加列前的账号和后台代建的账号都是 false，不自动补，仍可在「个人资料与安全」页自己领。后台代建和管理员代登录（含代登录时改资料）不触发；用户自己改资料会再检查一次，仍只发一份。
+- **不影响登录**：处理出错只记 `auth.account_settle_failed`；最多等 3 秒，超过后响应先返回，剩下的交给后台做完，并记 `auth.account_settle_deferred`。`/api/auth/` 的整段处理也登记到后台（`features/admin/impersonation-http.ts`），访客中途断开时照样做完。
+- **一个账号一份**：同一邮箱规范化（小写、去掉 Gmail 的 `.` 与 `+tag`）后只发一次，`source_ref` 使用规范化邮箱的哈希而非 `user.id`，删号重注册不会再次领取；换了邮箱的账号也算领过。
+- **同一网络限份数**：任意 30 天内，同一网络（IPv4 按 `/24`、IPv6 按 `/64`）最多发 `billing.signupBonusPerNetwork` 份，默认 3，在后台「运行时设置」或 Admin MCP 修改，填空（`null`）为不限；不接受 0，停发请把 `billing.signupBonusCredits` 设为 0。自动与手动领取都受限。满额的账号不再自动检查，换网络后可自己领。`signup_bonus_ip_claim` 只存网段的带密钥摘要，删号后仍占名额，35 天后清理（[批量任务登记表](bulk-jobs.md)）。摘要的密钥由 `BETTER_AUTH_SECRET` 派生，更换它等于重新计数。
+- **取不到访客网络**：限份数时不发，记 `billing.signup_bonus.network_unknown`，标记保留。自托管放在反向代理后面而没有配好 `TRUSTED_PROXY_CIDRS` 时，所有访客会被算成同一个网络，见 [代理接入](runbooks/selfhost-proxy.md)。
 - 一次性邮箱域名黑名单（`setting` 表可维护），命中则不发赠送积分（仍允许注册）。
-- 同一邮箱规范化（小写、去掉 Gmail 的 `.` 与 `+tag`）后只发一次：`source_ref` 使用规范化邮箱的哈希而非 `user.id`，删号重注册不会再次领取。
 
 ### 消费顺序
 按 `expires_at asc nulls last, created_at asc` 依次扣减——先用快过期的（通常是订阅积分），再用积分包。

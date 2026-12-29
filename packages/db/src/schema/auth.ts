@@ -9,7 +9,7 @@ import { invitation, member, organization } from './tenancy.ts'
  * - id 与外键列改为 `uuid`，主键由 `advanced.database.generateId` 生成 UUIDv7（design.md 决策 2）；
  * - 时间列改为 `timestamptz`，各表补 `created_at` / `updated_at` 默认值；
  * - 外键一律 `on delete restrict`（docs/03-data-model.md §7）：user 只匿名化、从不物理删除；
- * - 扩展字段 `user.locale` / `user.timezone` / `user.testAccount`。
+ * - 扩展字段 `user.locale` / `user.timezone` / `user.testAccount` / `user.signupBonusAutoEligible`。
  * 字段名（TS 属性名）必须与 Better Auth 的模型字段一致，否则 drizzle adapter 的 schema 校验会失败；
  * 升级 Better Auth 后重新运行 CLI 对比差异。
  */
@@ -40,6 +40,8 @@ export const user = pgTable('user', {
   timezone: text('timezone'),
   // 测试账号：只影响后台统计（packages/db/src/metrics.ts），用户不能设置也读不到（auth.ts 声明为不可写、不返回）
   testAccount: boolean('test_account').notNull().default(false),
+  // 登录后是否还要自动检查注册赠送：新注册置 true，处理完清为 false；已有账号为 false，只能自己领取（@saas/billing signup.ts）
+  signupBonusAutoEligible: boolean('signup_bonus_auto_eligible').notNull().default(false),
   // 多站部署时的归属站点（template.config.ts 的 sites 键）；单站保持 null
   site: text('site'),
   ...timestamps,

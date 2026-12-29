@@ -142,7 +142,10 @@ test('team deletion is owner-only, blocks sole-owner account deletion and revoke
   try {
     await page.goto('/account')
     await page.waitForLoadState('networkidle')
-    await page.getByRole('button', { name: 'Send verification email' }).click()
+    await page
+      .getByRole('region', { name: message('account_verification_heading') })
+      .getByRole('button')
+      .click()
     await expect(
       page.getByText('Verification email sent. Check your inbox and open the link.'),
     ).toBeVisible()

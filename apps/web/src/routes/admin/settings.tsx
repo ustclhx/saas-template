@@ -33,6 +33,9 @@ function Settings() {
   const [signupEnabled, setSignupEnabled] = useState(saved.signupEnabled)
   const [announcement, setAnnouncement] = useState(saved.announcement)
   const [blacklist, setBlacklist] = useState(saved.signupBonusDomainBlacklist.join('\n'))
+  const [bonusPerNetwork, setBonusPerNetwork] = useState(
+    saved.signupBonusPerNetwork === null ? '' : String(saved.signupBonusPerNetwork),
+  )
   const [freeFailureCount, setFreeFailureCount] = useState(String(saved.freeFailures.count))
   const [freeFailureMinutes, setFreeFailureMinutes] = useState(
     String(saved.freeFailures.windowSeconds / 60),
@@ -65,6 +68,7 @@ function Settings() {
             .split(/[\n,]/)
             .map((entry) => entry.trim())
             .filter(Boolean),
+          signupBonusPerNetwork: bonusPerNetwork === '' ? null : Number(bonusPerNetwork),
           freeFailures: {
             count: Number(freeFailureCount),
             windowSeconds: Math.round(Number(freeFailureMinutes) * 60),
@@ -136,6 +140,21 @@ function Settings() {
               rows={8}
               value={blacklist}
               onChange={(event) => setBlacklist(event.target.value)}
+            />
+          </Field>
+          <Field
+            label={m.admin_signup_bonus_per_network()}
+            htmlFor="signup-bonus-per-network"
+            description={m.admin_signup_bonus_per_network_description()}
+          >
+            <Input
+              id="signup-bonus-per-network"
+              type="number"
+              min={1}
+              max={10000}
+              step={1}
+              value={bonusPerNetwork}
+              onChange={(event) => setBonusPerNetwork(event.target.value)}
             />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">

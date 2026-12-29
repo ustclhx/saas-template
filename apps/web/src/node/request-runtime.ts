@@ -1,26 +1,13 @@
-import type { WorkflowInstance } from '@saas/platform'
-import { AppError } from '@saas/shared'
 import { getLogContext } from '@saas/shared/log'
-import type { Storage } from '@saas/storage'
 import type { WebRuntime } from '../server/runtime.ts'
 import { captureNodeError, type NodeWebObserver } from './observer-context.ts'
 
-// Nitro 与 Start 分别构建，资源由 HTTP 入口创建并经原始 Request 显式交给 SSR。
+// 资源由 HTTP 入口创建，经 Nitro 时只有原始 Request 会原样传到 SSR，运行资源挂在它上面显式交接。
 const key = Symbol.for('saas.web.runtime')
-type ErrorSummary = { code: string; message: string; status: number; expose: boolean }
-const errorKey = Symbol.for('saas.node.errorSummary')
-type RuntimeRequest = Request & {
-  [key]?: WebRuntime
-  [errorKey]?: (error: unknown) => ErrorSummary | undefined
-}
+type RuntimeRequest = Request & { [key]?: WebRuntime }
 
 export function attachWebRuntime(request: Request, runtime: WebRuntime) {
   ;(request as RuntimeRequest)[key] = runtime
-  // 在资源所属 bundle 内验证错误类型；SSR 不按可伪造的 code/status 字段识别外部异常。
-  ;(request as RuntimeRequest)[errorKey] = (error) =>
-    error instanceof AppError
-      ? { code: error.code, message: error.message, status: error.status, expose: error.expose }
-      : undefined
 }
 
 export function requestWebRuntime(request: Request): WebRuntime {
@@ -29,93 +16,19 @@ export function requestWebRuntime(request: Request): WebRuntime {
   const observer = runtime.observability as
     | Pick<NodeWebObserver, 'enabled' | 'captureError'>
     | undefined
-  const describe = (request as RuntimeRequest)[errorKey]
-  async function resourceCall<T>(handle: () => Promise<T>): Promise<T> {
-    try {
-      return await handle()
-    } catch (error) {
-      const summary = describe?.(error)
-      if (summary) {
-        const { code, message, status, expose } = summary
-        throw new AppError(code, message, { status, expose })
-      }
-      throw error
-    }
-  }
-  const storage = runtime.files?.available ? runtime.files.value : undefined
-  const files: Storage | undefined = storage
-    ? {
-        head: (key) => resourceCall(() => storage.head(key)),
-        delete: (key) => resourceCall(() => storage.delete(key)),
-        presignUpload: (key, mime) => resourceCall(() => storage.presignUpload(key, mime)),
-        presignDownload: (key, attachment) =>
-          resourceCall(() => storage.presignDownload(key, attachment)),
-      }
-    : undefined
-  const ai = runtime.ai?.available ? runtime.ai.value : undefined
-  const download = ai?.downloadFile.available ? ai.downloadFile.value : undefined
-  const workflow = ai?.workflow.available ? ai.workflow.value : undefined
-  const workflowInstance = (instance: WorkflowInstance): WorkflowInstance => ({
-    id: instance.id,
-    status: () => resourceCall(() => instance.status()),
-    sendEvent: (event) => resourceCall(() => instance.sendEvent(event)),
-    terminate: () => resourceCall(() => instance.terminate()),
-  })
+  if (!observer) return runtime
   // 复制属性描述符保留惰性 getter 和 own/enumerable，文件 handler 的依赖展开才能保留 db/auth。
   return Object.defineProperties(
     {},
     {
       ...Object.getOwnPropertyDescriptors(runtime),
-      ...(files ? { files: { enumerable: true, value: { available: true, value: files } } } : {}),
-      ...(ai && (download || workflow)
-        ? {
-            ai: {
-              enumerable: true,
-              value: {
-                available: true,
-                value: {
-                  ...ai,
-                  ...(download
-                    ? {
-                        downloadFile: {
-                          available: true,
-                          value: (input: Parameters<typeof download>[0]) =>
-                            resourceCall(() => download(input)),
-                        },
-                      }
-                    : {}),
-                  ...(workflow
-                    ? {
-                        workflow: {
-                          available: true,
-                          value: {
-                            create: (input: Parameters<typeof workflow.create>[0]) =>
-                              resourceCall(async () =>
-                                workflowInstance(await workflow.create(input)),
-                              ),
-                            get: (id: string) =>
-                              resourceCall(async () => workflowInstance(await workflow.get(id))),
-                          },
-                        },
-                      }
-                    : {}),
-                },
-              },
-            },
-          }
-        : {}),
-      ...(observer
-        ? {
-            observability: {
-              enumerable: true,
-              value: {
-                enabled: observer.enabled,
-                captureError: (error: unknown) =>
-                  captureNodeError(observer, error, getLogContext()),
-              },
-            },
-          }
-        : {}),
+      observability: {
+        enumerable: true,
+        value: {
+          enabled: observer.enabled,
+          captureError: (error: unknown) => captureNodeError(observer, error, getLogContext()),
+        },
+      },
     },
   ) as WebRuntime
 }
