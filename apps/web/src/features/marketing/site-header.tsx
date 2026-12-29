@@ -1,7 +1,7 @@
 import { Button } from '@saas/ui'
 import { Link } from '@tanstack/react-router'
 import { m } from '../../paraglide/messages.js'
-import { templateConfig } from '../../server/template-config.ts'
+import { PRICING_MODE } from './pricing-mode.ts'
 import { site } from './site.ts'
 
 // 触屏上链接自身上下内边距撑到 44（20 + 12 × 2），文字与左右间距不变；鼠标设备不变（add-ui-touch-targets 5.8）
@@ -21,7 +21,7 @@ export function SiteHeader() {
           aria-label={m.marketing_nav_label()}
           className="order-last flex w-full items-center gap-4 overflow-x-auto pb-1 sm:order-none sm:w-auto sm:flex-1 sm:overflow-visible sm:pb-0"
         >
-          {templateConfig.billing.enabled && (
+          {PRICING_MODE && (
             <Link to="/pricing" className={navLink}>
               {m.marketing_nav_pricing()}
             </Link>

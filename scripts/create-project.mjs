@@ -543,6 +543,55 @@ export function projectOptions(input, manifests = [], templatePlugins = []) {
   }
 }
 
+/**
+ * 写着来源项目自己事实的项目自有文件（价格、页面文字）：生成时整份换成这里的空白内容，不继承。不在来源文件上删改，
+ * 项目可能把内容写成导出上方的常量。内容与模板自带的文件相同，由 create-project.test.mjs 核对。
+ */
+const BLANK_PROJECT_FILES = {
+  'apps/web/scripts/geo-facts.project.mjs': `/**
+ * 上线检查（check-geo.mjs）要在页面源码里找到的文字：产品定位、关键数字、对比表里的要点、每个套餐的价格。
+ * 键是页面路径（非默认语言带前缀），值是必须原样出现的文字，空格多少与大小写不计，例如：
+ *
+ *   '/': ['Resize images in your browser', 'up to 50 MB per file'],
+ *   '/pricing': ['Pro', '$19', '2,000 credits'],
+ *   '/zh': ['在浏览器里直接改图片尺寸'],
+ *
+ * 一个部署服务多个站点时，用 template.config.ts 的 seo.linking.sites 里的域名（或 previewHost）分开登记，
+ * 每个站点一份；没有单独登记的站点用上面这种直接按路径写的：
+ *
+ *   'example.cn': { '/': ['在浏览器里直接改图片尺寸'] },
+ *
+ * 本文件归项目所有，template-sync 不覆盖。留空时上线检查不通过：没有登记就等于没有核对。
+ * @type {import('./check-geo.mjs').GeoFacts}
+ */
+export const PROJECT_GEO_FACTS = {}
+`,
+  'apps/web/src/features/marketing/pricing-preview.project.ts': `import type { PricingPreview } from './pricing-preview.ts'
+
+/**
+ * 预告价格表的内容：没开收费（\`billing.enabled: false\`）又打开 \`marketing.pricingPreview\` 时，由 /pricing 显示。
+ * 写本产品自己打算收的价格，每张卡一项；金额是整数的最小货币单位（1900 即 $19），0 表示免费。例如：
+ *
+ *   {
+ *     currency: 'usd',
+ *     plans: [
+ *       {
+ *         name: { en: 'Pro', zh: '专业版' },
+ *         highlighted: true,
+ *         price: { month: 1900, year: 19000 },
+ *         items: [{ en: '500 exports a month', zh: '每月导出 500 次' }],
+ *       },
+ *       { name: { en: 'Lifetime', zh: '买断版' }, price: { once: 9900 }, items: [{ en: 'All features', zh: '全部功能' }] },
+ *     ],
+ *   }
+ *
+ * 只有定价页加载它，不进首页。打开开关却没填、缺语言或金额不对时，构建会停下并指出是哪一项。
+ * 本文件归项目所有，template-sync 不覆盖；从本项目再生成新项目时清空。
+ */
+export const PROJECT_PRICING_PREVIEW: PricingPreview | null = null
+`,
+}
+
 function templatePluginField(source) {
   return configCall(source, 'defineTemplateConfig').members.find(({ key }) => key === 'plugins')
 }
@@ -634,6 +683,9 @@ function templateConfig(source, options) {
         `$1\n  ${section}: { enabled: ${enabled} },`,
       )
   }
+  // 预告价格的内容不继承，开关跟着关：留着会与默认打开的计费冲突。只认直接写的 true，注释里的示例一起改掉也没有影响；
+  // 用变量或展开打开的，新项目启动时会由配置校验报出与计费冲突
+  result = result.replace(/(\bpricingPreview\b['"]?\s*:\s*)true\b/g, '$1false')
   const billingField = configCall(result, 'defineTemplateConfig').members.find(
     ({ key }) => key === 'billing',
   )
@@ -1682,14 +1734,7 @@ async function executePlan(plan) {
         }
         if (decoded !== null && projectOwnedPaths.has(path)) {
           // 项目扩展只改名，跳过下方模板专属的内容处理。
-          let extension = replace(decoded)
-          // 上线核对的文字属于来源项目的页面：从衍生项目生成时不继承
-          if (path === 'apps/web/scripts/geo-facts.project.mjs')
-            extension = extension.replace(
-              /^export const PROJECT_GEO_FACTS = [\s\S]*$/m,
-              'export const PROJECT_GEO_FACTS = {}\n',
-            )
-          content = Buffer.from(extension)
+          content = Buffer.from(BLANK_PROJECT_FILES[path] ?? replace(decoded))
         } else if (decoded !== null && !templateUi) {
           // 先替换源标识，再插入新名称，避免新名称含旧 scope 前缀时被二次替换。
           let text = replace(projectText(decoded, path, options))

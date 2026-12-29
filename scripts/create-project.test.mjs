@@ -304,17 +304,62 @@ generatorTest('官方主页属于各项目自己：从填过的项目生成时�
   assert.doesNotMatch(config, /github\.com\/fixture/)
 })
 
-generatorTest('来源项目登记的上线核对文字不带进新项目', async (t) => {
+const GEO_FACTS = 'apps/web/scripts/geo-facts.project.mjs'
+const PRICING_PREVIEW = 'apps/web/src/features/marketing/pricing-preview.project.ts'
+const repoFile = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8')
+
+generatorTest('来源项目登记的上线文字与预告价格不带进新项目，写在导出上方的也不留', async (t) => {
   const f = await fixture(t)
-  const path = 'apps/web/scripts/geo-facts.project.mjs'
   await f.file(
-    path,
-    "/** 说明 */\nexport const PROJECT_GEO_FACTS = {\n  '/': ['old {site}'],\n  '/plans': ['$19'],\n}\n",
+    GEO_FACTS,
+    "const plans = ['$1234']\nexport const PROJECT_GEO_FACTS = {\n  '/plans': plans,\n}\n",
   )
-  assert.equal(
-    await readFile(join((await createProject(f.input, f.source)).target, path), 'utf8'),
-    '/** 说明 */\nexport const PROJECT_GEO_FACTS = {}\n',
+  await f.file(
+    PRICING_PREVIEW,
+    "const projectPlan = { price: { month: 123456 } }\nexport const PROJECT_PRICING_PREVIEW = { currency: 'usd', plans: [projectPlan] }\n",
   )
+  const { target } = await createProject(f.input, f.source)
+  for (const [path, blank] of [
+    [GEO_FACTS, 'export const PROJECT_GEO_FACTS = {}\n'],
+    [PRICING_PREVIEW, 'export const PROJECT_PRICING_PREVIEW: PricingPreview | null = null\n'],
+  ]) {
+    const written = await readFile(join(target, path), 'utf8')
+    assert.ok(written.endsWith(`\n${blank}`), path)
+    assert.doesNotMatch(written, /1234/, path)
+    // 衍生项目里这两个文件写着自己的内容，只在模板里核对
+    if (!existsSync(new URL('../.template-base.json', import.meta.url)))
+      assert.equal(
+        written,
+        await repoFile(path),
+        `${path} 与 create-project.mjs 的 BLANK_PROJECT_FILES 要一起改`,
+      )
+  }
+})
+
+generatorTest('来源项目打开的预告开关不带进新项目，不论属性怎么写', async (t) => {
+  for (const [index, fields] of [
+    'marketing: { enabled: true, pricingPreview: true, stats: { items: [] } },',
+    "marketing: { enabled: true, 'pricingPreview': true },",
+    'marketing: { enabled: true, "pricingPreview"  :\n    true },',
+    'marketing: { ...marketingDefaults, pricingPreview: true },',
+    'marketing: { ...marketingDefaults /* pricingPreview: true */ },',
+    '// marketing: { pricingPreview: true }\n',
+    '"marketing": { enabled: true, pricingPreview: true },',
+  ].entries()) {
+    const f = await fixture(t)
+    const config = await readFile(join(f.source, 'template.config.ts'), 'utf8')
+    await f.file(
+      'template.config.ts',
+      config.replace('defineTemplateConfig({', `defineTemplateConfig({\n  ${fields}`),
+    )
+    const { target } = await createProject(
+      { ...f.input, output: join(f.dir, `preview-${index}`) },
+      f.source,
+    )
+    const written = await readFile(join(target, 'template.config.ts'), 'utf8')
+    assert.match(written, /pricingPreview['"]?\s*:\s*false/, fields)
+    assert.doesNotMatch(written, /pricingPreview['"]?\s*:\s*true/, fields)
+  }
 })
 
 generatorTest('四套主题写入配置和基准；省略时使用 neutral', async (t) => {
@@ -503,7 +548,6 @@ generatorTest(
       'apps/web/src/features/ai/message-parts.project.tsx',
       'apps/web/src/features/ai/chat-composer.project.tsx',
       'apps/web/scripts/critical-css.project.mjs',
-      'apps/web/scripts/geo-facts.project.mjs',
       'apps/web/scripts/vite-plugins.project.ts',
       'apps/web/src/features/seo/pages.project.ts',
       'apps/web/src/features/seo/private-paths.project.ts',

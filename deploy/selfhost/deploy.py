@@ -16,7 +16,7 @@ import uuid
 
 sys.dont_write_bytecode = True
 
-from health import SHA, WRONG_VERSION, check_pricing, public_probe, wait_health
+from health import PREVIEW_FIX, SHA, WRONG_VERSION, check_pricing, public_probe, wait_health
 from release.bundle import image_env, verify_bundle
 
 
@@ -147,11 +147,11 @@ class Compose:
         except DeploymentError:
             return {}
 
-    def inspect_pricing(self, page, lang):
+    def inspect_pricing(self, page, lang, preview=False):
         # 服务器上没有 Node：规则取自本次发布包，HTML 走管道，在 web 容器里判断；不联网。
         script = (self.bundle / PRICING_RULES).read_text() + (
             "\nimport { readFileSync } from 'node:fs'\n"
-            f"console.log(JSON.stringify(inspectPricingHtml(readFileSync(0, 'utf8'), {json.dumps(lang)})))\n")
+            f"console.log(JSON.stringify(inspectPricingHtml(readFileSync(0, 'utf8'), {json.dumps(lang)}, {json.dumps(preview)})))\n")
         try:
             return json.loads(self('exec', '-T', 'web', 'node', '--input-type=module', '-e', script,
                                    timeout=30, input=page))
@@ -293,6 +293,10 @@ def local(args):
     if problems == [WRONG_VERSION]:
         # 锁已放开，另一次发布可能已经换掉它
         raise PricingError(f'{WRONG_VERSION}（{target}）：这次没有核对到它的定价页')
+    if PREVIEW_FIX in problems:
+        raise PricingError('；'.join([
+            ('已经退回到目标版本并在运行' if args.rollback else '新版本已经发布并在运行，不会自动退回') + '；只是预告价格页没通过检查', *problems,
+            f'打不开的恢复后在仓库里单独重跑：node scripts/deploy/check-pricing-html.mjs {base_url} {target}']))
     if problems:
         raise PricingError('；'.join([
             ('已经退回到目标版本并在运行' if args.rollback else '新版本已经发布并在运行，不会自动退回') + '；只是不执行脚本的访客和爬虫在定价页看不到价格', *problems,

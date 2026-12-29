@@ -3,7 +3,8 @@
 //      （src/features/seo/private-paths.ts，robots.txt 也按它输出），
 //      没有被 Cloudflare 的托管内容改掉；
 //   2. 用 AI 爬虫的名义请求公开页：直接返回 200，正文与 JSON-LD 都在页面源码里；
-//   3. 去掉脚本、样式与隐藏内容后，登记的文字（geo-facts.project.mjs）还在；开启计费时定价页要有看得见的金额与报价。
+//   3. 去掉脚本、样式与隐藏内容后，登记的文字（geo-facts.project.mjs）还在；开启计费时定价页要有看得见的金额与报价；
+//      只公开预告价格时要有看得见的金额，不能有购买入口和报价。
 //      只看页面源码里的文字，不加载样式表：用样式类或响应式规则藏起来的内容这里算有，要关掉脚本用浏览器另看一遍。
 //
 // 用法：pnpm --filter @saas/web check:geo <站点地址> [--pricing <路径>]… [--require '<路径>=<文字>']…
@@ -12,8 +13,15 @@
 //   --require：临时指定必含文字，可重复；用了它就不读 geo-facts.project.mjs，首页与定价页只查默认语言；robots.txt 仍核对全部语言的私有路径与分享页。
 import { parseArgs } from 'node:util'
 import { Window } from 'happy-dom'
+import { inspectPricingHtml } from '../../../scripts/deploy/pricing-html.mjs'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
-import { localePath, requestLocaleRouting, siteOfHost } from '../src/features/i18n/locale-url.ts'
+import {
+  localePath,
+  prefixLocale,
+  requestLocaleRouting,
+  siteOfHost,
+} from '../src/features/i18n/locale-url.ts'
+import { publicPricing } from '../src/features/marketing/public-pricing.ts'
 import { NAMED_CRAWLERS } from '../src/features/seo/named-crawlers.ts'
 import {
   localizedPrivatePaths,
@@ -290,7 +298,11 @@ const isPricedOffer = (node) => {
   )
 }
 
-export function pageProblems(html, { facts = [], pricing = false } = {}) {
+/**
+ * `pricing`：这一页是不是定价页，`live` 正在收费，`preview` 只读的预告价格。预告页与发布后检查用同一套规则，
+ * `lang` 是这个入口应有的语言。
+ */
+export function pageProblems(html, { facts = [], pricing, lang } = {}) {
   const page = readPage(html)
   const problems = []
   if (!page.headings.some(Boolean)) problems.push('页面源码里没有带文字的 h1，正文可能要靠脚本写入')
@@ -298,10 +310,14 @@ export function pageProblems(html, { facts = [], pricing = false } = {}) {
   else if (!page.jsonLd.includes(undefined) && !someNode(page.jsonLd, (n) => typesOf(n).length > 0))
     problems.push('JSON-LD 是空的，没有一个写明 @type 的内容')
   if (page.jsonLd.includes(undefined)) problems.push('有一段 JSON-LD 不是合法的 JSON')
-  if (pricing && findVisibleAmount(page.spaced) === undefined)
+  if (pricing === 'live' && findVisibleAmount(page.spaced) === undefined)
     problems.push('不执行脚本看不到任何金额，完整价格表要直接写在页面源码里')
-  if (pricing && !someNode(page.jsonLd, isPricedOffer))
+  if (pricing === 'live' && !someNode(page.jsonLd, isPricedOffer))
     problems.push('JSON-LD 里没有写明金额的套餐报价（Offer）')
+  if (pricing === 'preview') {
+    const { problem } = inspectPricingHtml(html, lang, true)
+    if (problem) problems.push(problem)
+  }
   for (const fact of facts)
     if (!containsFact(page, fact)) problems.push(`不执行脚本看不到「${fact}」`)
   return problems
@@ -336,13 +352,15 @@ function statusProblem({ status, headers }) {
 export async function checkGeo({
   baseUrl,
   pages,
-  pricingPaths,
+  pricing,
+  pricingPages,
   facts,
   privatePaths,
   sharePaths,
   fetchImpl = fetch,
 }) {
   const problems = []
+  const langs = new Map(pricingPages.map(({ path, lang }) => [path, lang]))
   const { origin } = new URL(baseUrl)
   const robots = await get(fetchImpl, `${origin}/robots.txt`, PAGE_AGENTS[0], 'follow')
   if (robots.failure) problems.push(`/robots.txt 打不开：${robots.failure}`)
@@ -365,7 +383,7 @@ export async function checkGeo({
           ? [statusProblem(response)]
           : pageProblems(response.body, {
               facts: Object.hasOwn(facts, path) ? facts[path] : [],
-              pricing: pricingPaths.includes(path),
+              ...(langs.has(path) && { pricing, lang: langs.get(path) }),
             })
       for (const problem of list) found.set(problem, [...(found.get(problem) ?? []), agent])
     }
@@ -431,21 +449,29 @@ export function geoPlan({ baseUrl, required = [], pricing = [], config, projectF
       facts[sitePath(path, 'geo-facts.project.mjs')] = list
 
   const { i18n } = config
-  const routing =
-    adhoc || !i18n.enabled
-      ? { locales: [i18n.defaultLocale], defaultLocale: i18n.defaultLocale }
-      : requestLocaleRouting(new URL(baseUrl), i18n, config.seo.linking.sites)
+  const single = { locales: [i18n.defaultLocale], defaultLocale: i18n.defaultLocale }
+  const site = i18n.enabled
+    ? requestLocaleRouting(new URL(baseUrl), i18n, config.seo.linking.sites)
+    : single
+  const routing = adhoc ? single : site
   const everyLocale = (path) =>
     routing.locales.map((locale) => localePath(path, locale, routing.defaultLocale))
-  const pricingPaths = !config.billing.enabled
+  const mode = publicPricing(config)
+  const pricingPaths = !mode
     ? []
     : pricing.length > 0
       ? pricing.map((path) => sitePath(path, '--pricing'))
       : everyLocale('/pricing')
+  // 入口的语言：路径有语言前缀按前缀，没有就是这个域名的默认语言
+  const langOf = (path) =>
+    prefixLocale(path.split('/')[1], i18n.enabled ? i18n.locales : []) ??
+    site.defaultLocale ??
+    i18n.defaultLocale
   return {
     baseUrl,
     facts,
-    pricingPaths,
+    pricing: mode,
+    pricingPages: pricingPaths.map((path) => ({ path, lang: langOf(path) })),
     pages: [...new Set([...everyLocale('/'), ...pricingPaths, ...Object.keys(facts)])],
     // 与 crawlers.ts 的 robots() 同一份清单
     privatePaths: localizedPrivatePaths(i18n),

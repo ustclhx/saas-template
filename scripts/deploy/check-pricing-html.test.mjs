@@ -72,6 +72,7 @@ test('报价要连同币种出现在页面文字里：脚本里的、裸数字�
     '<p>$19,500</p>',
     '<p>$19.50</p>',
     '<p>1$19</p>',
+    '<title>$19</title>',
   ])
     assert.match(
       inspectPricingHtml(page(body + offers([['19.00']]))).problem ?? '通过了',
@@ -256,6 +257,77 @@ test('每个入口最后必须是自己的语言，同语言的规范化跳转�
   assert.deepEqual(await run({ '/zh/pricing': [priced] }), [
     '/zh/pricing：页面语言是 en，这个入口应该是 zh',
   ])
+})
+
+const previewPage = (body, { lang = 'en', amounts = 'USD 19.00,USD 190.00', rest = '' } = {}) =>
+  `<html lang="${lang}"><body><a href="/docs/billing">Docs</a><button>Theme</button>` +
+  `<section data-pricing-state="preview" data-pricing-amounts="${amounts}">${body}</section>${rest}</body></html>`
+
+test('预告价格：金额都看得见才通过，出现购买入口、去结账的链接或报价数据都不行', () => {
+  const amounts = '<p>$19</p><p>$190 per year</p>'
+  assert.deepEqual(inspect(previewPage(amounts), 'en', true), {})
+  const problem = (html) => inspect(html, 'en', true).problem ?? '通过了'
+  assert.match(problem(previewPage('<p>$19</p>')), /看不到这些预告价格：USD 190\.00/)
+  // 标题栏、套餐区外与区内隐藏的文字都不算
+  assert.match(
+    problem(previewPage('', { rest: amounts }).replace('<body>', '<title>$19 $190</title><body>')),
+    /看不到这些预告价格：USD 19\.00、USD 190\.00/,
+  )
+  assert.match(problem(previewPage(`<div hidden>${amounts}</div>`)), /看不到这些预告价格/)
+  assert.match(problem(previewPage(amounts, { amounts: '' })), /没有金额/)
+  for (const entry of ['<button>Buy</button>', '<a href="/app">Start</a>', '<form></form>'])
+    assert.match(problem(previewPage(`${amounts}${entry}`)), /套餐区里有链接或按钮/, entry)
+  assert.match(
+    problem(previewPage(`<section>${amounts}</section><button>Buy</button>`)),
+    /套餐区里有链接或按钮/,
+  )
+  for (const href of [
+    '/checkout',
+    '/zh/app/team/billing?plan=pro',
+    '/api/billing/checkout',
+    'https://checkout.stripe.com/c/1',
+  ])
+    assert.match(
+      problem(previewPage(amounts, { rest: `<a href="${href}">Buy</a>` })),
+      /去结账的链接/,
+      href,
+    )
+  for (const form of [
+    '<form action="/checkout"><button>Buy</button></form>',
+    '<form action="/search"><button formaction="/zh/app/team/billing">Buy</button></form>',
+    '<form><input type="submit" formaction="https://buy.stripe.com/1"></form>',
+  ])
+    assert.match(problem(previewPage(amounts, { rest: form })), /提交到结账地址/, form)
+  // 站内搜索、订阅邮件这类表单不是购买入口
+  const search = '<form action="/search"><button>Go</button></form>'
+  assert.deepEqual(inspect(previewPage(amounts, { rest: search }), 'en', true), {})
+  for (const data of [
+    { '@type': 'Product', name: 'Pro' },
+    { '@graph': [{ '@type': ['https://schema.org/Offer'], price: '19' }] },
+  ])
+    assert.match(
+      problem(
+        previewPage(amounts, {
+          rest: `<script type="application/ld+json">${JSON.stringify(data)}</script>`,
+        }),
+      ),
+      /Product \/ Offer/,
+    )
+})
+
+test('页面与健康接口说的模式不一致就失败，不听页面自己的', async () => {
+  const shown = previewPage('<p>$19</p><p>$190</p>')
+  assert.match(inspect(shown, 'en').problem, /已经开了收费，页面显示的却是预告价格/)
+  assert.match(inspect(priced, 'en', true).problem, /只公开预告价格，页面显示的却是收费/)
+  const listed = { pages: [{ path: '/pricing', lang: 'en', preview: true }] }
+  const run = (html) =>
+    site({ '/api/health': [health({ pricing: listed })], '/pricing': [html] }).run()
+  assert.deepEqual(await run(shown), { pages: ['/pricing'], problems: [], preview: true })
+  const failed = await run(previewPage('<p>$19</p>'))
+  assert.equal(failed.problems.length, 1)
+  // 预告价格写在代码里：不去查数据库和支付，改内容后要重新发布
+  const text = failureMessage(baseUrl, sha, failed, '42')
+  assert.ok(text.includes('预告') && !text.includes('不用重新发布'), text)
 })
 
 test('失败提示写明已发布且不自动退回、缺什么、先查什么和怎么只重跑；版本不对时要求重新发布', () => {

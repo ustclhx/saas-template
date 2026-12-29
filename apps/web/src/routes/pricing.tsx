@@ -20,6 +20,7 @@ import {
 import { PROJECT_PRICING_KIND } from '../features/marketing/pricing-kind.project.ts'
 import { useLivePricing } from '../features/marketing/pricing-live.ts'
 import { loadPricing } from '../features/marketing/pricing-loader.isomorphic.ts'
+import { PRICING_MODE } from '../features/marketing/pricing-mode.ts'
 import {
   PricingBody,
   PricingError,
@@ -30,6 +31,7 @@ import {
   PricingSkeleton,
   type PricingState,
 } from '../features/marketing/pricing-page.tsx'
+import { PricingPreviewPage } from '../features/marketing/pricing-preview-page.tsx'
 import {
   originFromMatches,
   pageHead,
@@ -39,13 +41,14 @@ import {
 import { mainLabel } from '../features/seo/page-links.ts'
 import { breadcrumbListData, pricingData } from '../features/seo/structured-data.ts'
 import { getLocale } from '../paraglide/runtime.js'
-import { templateConfig } from '../server/template-config.ts'
 
 export const Route = createFileRoute('/pricing')({
   beforeLoad: () => {
-    if (!templateConfig.billing.enabled) throw featureNotFound()
+    if (!PRICING_MODE) throw featureNotFound()
   },
-  loader: ({ abortController }) => loadPricing(abortController.signal),
+  // 预告价格由页面组件自己带着：loader 不拆包，在这里引用内容会把它带进首页脚本
+  loader: ({ abortController }) =>
+    PRICING_MODE === 'preview' ? null : loadPricing(abortController.signal),
   component: PricingPage,
   pendingComponent: () => (
     <PricingFrame state="loading">
@@ -121,8 +124,14 @@ const readPricing = (cachedOnly: boolean, signal: AbortSignal) =>
   getMarketingPricing({ data: { cachedOnly }, signal })
 
 function PricingPage() {
+  const initial = Route.useLoaderData()
+  if (PRICING_MODE === 'preview') return <PricingPreviewPage />
+  return initial && <LivePricingPage initial={initial} />
+}
+
+function LivePricingPage({ initial }: { initial: Awaited<ReturnType<typeof loadPricing>> }) {
   const body = useRef<HTMLElement>(null)
-  const { catalog, status, retry } = useLivePricing(Route.useLoaderData(), readPricing)
+  const { catalog, status, retry } = useLivePricing(initial, readPricing)
   const settled = status === 'ready'
   useEffect(() => trackEvent('paywall_view'), [])
   const plans = marketingPlans(catalog)

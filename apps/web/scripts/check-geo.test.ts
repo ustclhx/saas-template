@@ -14,6 +14,7 @@ import {
 
 const origin = 'https://geo.example'
 const config = {
+  marketing: { enabled: true, pricingPreview: false },
   billing: { enabled: true },
   i18n: { enabled: true, locales: ['en', 'zh'], defaultLocale: 'en' },
   seo: { linking: { sites: [] } },
@@ -189,13 +190,13 @@ describe('页面源码', () => {
       '不执行脚本看不到「two」',
       '不执行脚本看不到「three」',
     ])
-    expect(pageProblems(html('<p>Loading</p>'), { pricing: true })).toEqual([
+    expect(pageProblems(html('<p>Loading</p>'), { pricing: 'live' })).toEqual([
       expect.stringContaining('看不到任何金额'),
       expect.stringContaining('Offer'),
     ])
     const priced = (node: object) =>
       pageProblems(html('<p>$19</p>', { '@type': 'SoftwareApplication', offers: node }), {
-        pricing: true,
+        pricing: 'live',
       })
     for (const node of [
       { '@type': 'Offer', priceSpecification: {} },
@@ -219,12 +220,32 @@ describe('页面源码', () => {
       expect(priced(node), JSON.stringify(node)).toEqual([])
   })
 
+  it('预告价格页与发布后检查用同一套规则：模式、语言、每一笔金额和购买入口', () => {
+    const check = (body: string, { amounts = 'USD 19.00', state = 'preview', lang = 'en' } = {}) =>
+      pageProblems(
+        html(
+          `<section data-pricing-state="${state}" data-pricing-amounts="${amounts}">${body}</section>`,
+        ).replace('<html>', `<html lang="${lang}">`),
+        { pricing: 'preview', lang: 'en' },
+      )
+    expect(check('<p>$19</p>')).toEqual([])
+    expect(check('<p>ZAR 19</p>', { amounts: 'ZAR 19.00' })).toEqual([])
+    expect(check('<p>$19</p>', { state: 'ready' })).toEqual([
+      expect.stringContaining('收费的定价页'),
+    ])
+    expect(check('<p>$19</p>', { lang: 'zh' })).toEqual([expect.stringContaining('页面语言')])
+    expect(check('<p>$19</p>', { amounts: 'USD 19.00,USD 190.00' })).toEqual([
+      expect.stringContaining('USD 190.00'),
+    ])
+    expect(check('<p>$19</p><a href="/app">Go</a>')).toEqual([expect.stringContaining('购买入口')])
+  })
+
   it('报价写成 1e999 这类超出范围的数字不算金额', () => {
     const source = html('<p>$19</p>', { '@type': 'Offer', price: 0 })
-    expect(pageProblems(source, { pricing: true })).toEqual([])
-    expect(pageProblems(source.replace('"price":0', '"price":1e999'), { pricing: true })).toEqual([
-      expect.stringContaining('Offer'),
-    ])
+    expect(pageProblems(source, { pricing: 'live' })).toEqual([])
+    expect(pageProblems(source.replace('"price":0', '"price":1e999'), { pricing: 'live' })).toEqual(
+      [expect.stringContaining('Offer')],
+    )
   })
 
   it('JSON-LD 要有写明类型的内容，脚本类型大小写与参数不计', () => {
@@ -266,6 +287,22 @@ describe('检查范围', () => {
       geoPlan({ baseUrl: origin, config: { ...config, billing: { enabled: false } }, projectFacts })
         .pages,
     ).toEqual(['/', '/zh', '/compare'])
+    const preview = geoPlan({
+      baseUrl: origin,
+      config: {
+        ...config,
+        billing: { enabled: false },
+        marketing: { enabled: true, pricingPreview: true },
+      },
+      projectFacts,
+    })
+    expect([preview.pricing, preview.pricingPages]).toEqual([
+      'preview',
+      [
+        { path: '/pricing', lang: 'en' },
+        { path: '/zh/pricing', lang: 'zh' },
+      ],
+    ])
   })
 
   it('多站点按访问的域名取该站的语言与默认语言', () => {
@@ -298,6 +335,16 @@ describe('检查范围', () => {
     expect(plan(origin).facts).toEqual({ '/': ['Resize'], '/compare': ['Strengths'] })
     expect(plan('https://zh.example').facts).toEqual({ '/': ['改尺寸'] })
     expect(plan('http://zh.test:4173').pages).toEqual(['/', '/pricing'])
+    expect(plan('http://zh.test:4173').pricingPages).toEqual([{ path: '/pricing', lang: 'zh' }])
+    // 临时指定文字与定价页地址时，语言仍按这个域名认
+    const adhoc = geoPlan({
+      baseUrl: 'https://zh.example',
+      required: ['/=改尺寸'],
+      pricing: ['/pricing', '/en/pricing'],
+      config: multi,
+      projectFacts: {},
+    })
+    expect(adhoc.pricingPages.map(({ lang }) => lang)).toEqual(['zh', 'en'])
     expect(plan('https://fr.example').facts).toEqual({ '/': ['shared'] })
     // 每个站点都核对全部语言前缀下的私有路径
     expect(plan('https://zh.example').privatePaths).toEqual(expect.arrayContaining(['/en/app']))

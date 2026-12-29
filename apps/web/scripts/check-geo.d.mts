@@ -28,13 +28,19 @@ export function readPage(html: string): PageText & { headings: string[]; jsonLd:
 export function containsFact(page: PageText, fact: string): boolean
 export function pageProblems(
   html: string,
-  options?: { readonly facts?: readonly string[]; readonly pricing?: boolean },
+  options?: { readonly facts?: readonly string[] } & (
+    | { readonly pricing?: 'live' | undefined }
+    /** `lang`：这个入口应有的语言 */
+    | { readonly pricing: 'preview'; readonly lang: string }
+  ),
 ): string[]
 
 export interface GeoPlan {
   readonly baseUrl: string
   readonly pages: readonly string[]
-  readonly pricingPaths: readonly string[]
+  /** 定价页的模式；没有公开定价页时为 null */
+  readonly pricing: 'live' | 'preview' | null
+  readonly pricingPages: readonly { readonly path: string; readonly lang: string }[]
   readonly facts: Readonly<Record<string, readonly string[]>>
   readonly privatePaths: readonly string[]
   readonly sharePaths: readonly string[]
@@ -48,6 +54,7 @@ export function geoPlan(input: {
   readonly required?: readonly string[] | undefined
   readonly pricing?: readonly string[] | undefined
   readonly config: {
+    readonly marketing: { readonly enabled: boolean; readonly pricingPreview: boolean }
     readonly billing: { readonly enabled: boolean }
     readonly i18n: {
       readonly enabled: boolean

@@ -448,6 +448,11 @@ for (const [file, initial, modifiedContent] of [
     "export const PROJECT_GEO_FACTS = { '/': ['x'] }\n",
   ],
   [
+    'apps/web/src/features/marketing/pricing-preview.project.ts',
+    'export const PROJECT_PRICING_PREVIEW = null\n',
+    "export const PROJECT_PRICING_PREVIEW = { currency: 'usd', plans: [] }\n",
+  ],
+  [
     'apps/web/scripts/vite-plugins.project.ts',
     'export const projectVitePlugins = () => []\n',
     "export const projectVitePlugins = () => [{ name: 'project:data' }]\n",

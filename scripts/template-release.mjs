@@ -147,6 +147,11 @@ const projectOwnedFiles = [
     guidance: 'put template pricing kind logic in apps/web/src/features/marketing/pricing-data.ts',
   },
   {
+    path: 'apps/web/src/features/marketing/pricing-preview.project.ts',
+    guidance:
+      'put template pricing preview changes in apps/web/src/features/marketing/pricing-preview-page.tsx',
+  },
+  {
     path: 'apps/web/src/features/seo/private-paths.project.ts',
     guidance: 'put template private paths in apps/web/src/features/seo/private-paths.ts',
   },

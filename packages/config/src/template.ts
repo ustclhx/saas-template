@@ -383,6 +383,11 @@ export interface TemplateConfig<L extends string = string> {
   readonly marketing: {
     readonly enabled: boolean
     /**
+     * 还没开收费时，在定价页公开只读的预告价格表；内容写在
+     * apps/web/src/features/marketing/pricing-preview.project.ts。与 `billing.enabled` 二选一
+     */
+    readonly pricingPreview: boolean
+    /**
      * 数据背书区块（用户数、评分等）：数值与来源由项目填写，`items` 为空时整个区块不渲染。
      * 最多 4 项；`source` 为数据来源说明（如统计口径与日期），显示在数值下方。
      */
@@ -493,6 +498,7 @@ export interface TemplateConfigInput<L extends string = DefaultLocale> {
   shareCards?: Partial<Section<'shareCards'>>
   marketing?: {
     enabled?: boolean
+    pricingPreview?: boolean
     stats?: {
       items?: readonly MarketingStat<NoInfer<L>>[]
       source?: LocalizedText<NoInfer<L>> | null
@@ -551,6 +557,7 @@ export const templateConfigDefaults = {
   shareCards: { defaultTtlDays: 90 },
   marketing: {
     enabled: true,
+    pricingPreview: false,
     stats: { items: [], source: null },
     steps: [],
     products: [],
@@ -999,6 +1006,7 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
     shareCards: { ...d.shareCards, ...input.shareCards },
     marketing: {
       enabled: input.marketing?.enabled ?? d.marketing.enabled,
+      pricingPreview: input.marketing?.pricingPreview ?? d.marketing.pricingPreview,
       stats: { ...d.marketing.stats, ...input.marketing?.stats },
       steps: input.marketing?.steps ?? d.marketing.steps,
       products: input.marketing?.products ?? d.marketing.products,
@@ -1145,6 +1153,12 @@ export function defineTemplateConfig<const L extends string = DefaultLocale>(
   }
   if (config.billing.enabled && !config.credits.enabled) {
     throw new RangeError('template config: billing.enabled requires credits.enabled')
+  }
+  // 开收费后用真实套餐的价格，预告留着就成了两套价格
+  if (config.billing.enabled && config.marketing.pricingPreview) {
+    throw new RangeError(
+      'template config: billing.enabled and marketing.pricingPreview are mutually exclusive: set marketing.pricingPreview to false once billing is on, or keep billing off while previewing prices（正式收费与预告价格二选一）',
+    )
   }
   // AI 沿用套餐授权和积分结算；关闭计费时不能以隐式额度绕过这两个前置条件。
   if (config.ai.text.enabled || config.ai.image || config.ai.video) {
