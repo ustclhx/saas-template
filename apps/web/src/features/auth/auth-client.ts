@@ -121,7 +121,7 @@ function isPluginReturnPath(pathname: string): boolean {
 }
 
 /** 校验回跳路径：只允许 /account、/app、/app/... 与启用插件声明的公开页（可带查询串），拒绝协议、//、\、控制字符、编码分隔符与片段 */
-function safeAppDestination(redirect: string): string | null {
+export function safeAppDestination(redirect: string): string | null {
   if (!redirect.startsWith('/') || redirect.startsWith('//')) return null
   if (redirect.includes('\\') || redirect.includes('#') || hasControlChar(redirect)) return null
   const pathPart = redirect.split('?')[0] ?? ''

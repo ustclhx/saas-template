@@ -4,7 +4,7 @@ import { memoryAdapter } from 'better-auth/adapters/memory'
 import { magicLink } from 'better-auth/plugins'
 import { expect, it } from 'vitest'
 import { getLocale, locales, localizeHref, overwriteGetLocale } from '../../paraglide/runtime.js'
-import { loginHref } from './session-end.ts'
+import { loginHref } from './login-href.ts'
 
 // 真实的登录库加内存数据库：魔法链接的失败去处会原样写进邮件，验证失败时再从邮件链接里取出来。
 // 登录页传的是不是这个地址，由 sign-in-outcome.test.ts 的扫描核对。

@@ -9,6 +9,7 @@ import {
   type LanguageModelFactory,
   listAvailableModels,
   messageText,
+  reportableTextError,
   resolveModelCandidates,
   type TextModelEnv,
   textModelConfig,
@@ -197,7 +198,7 @@ export async function generateFollowUps(
         log.error('ai.follow_ups.release_failed', { holdId, error: releaseError }),
       )
     // 附加请求失败不影响对话，只记录错误（不含提示词与回复正文）
-    log.error('ai.follow_ups.failed', { messageId: message.id, error })
+    log.error('ai.follow_ups.failed', { messageId: message.id, error: reportableTextError(error) })
     return { questions: [] }
   }
   // 缓存写入失败只影响复用，不进入释放分支

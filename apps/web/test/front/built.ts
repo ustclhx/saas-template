@@ -358,8 +358,17 @@ describe('登录', () => {
       visit(path),
       fetch(context.main.url + path, { redirect: 'manual' }),
     ])
-    expect([viaFront.status, viaFront.headers.get('location')]).toEqual([307, '/login'])
-    expect([direct.status, direct.headers.get('location')]).toEqual([307, '/login'])
+    for (const response of [viaFront, direct]) {
+      const { pathname, searchParams } = new URL(
+        response.headers.get('location') ?? '',
+        context.main.url,
+      )
+      expect([response.status, pathname, searchParams.get('redirect')]).toEqual([
+        307,
+        '/login',
+        path,
+      ])
+    }
   })
 
   it('登录链接返回跳转与全部 Cookie，由浏览器自己跳转，之后能打开应用', async () => {

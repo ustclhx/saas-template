@@ -37,7 +37,9 @@ export interface TextFallbackEvent {
 
 export interface FallbackLanguageModelOptions {
   /** 每次切换到下一候选前调用。 */
-  readonly onFallback?: (event: TextFallbackEvent) => void
+  readonly onFallback?: (event: TextFallbackEvent, error: unknown) => void
+  /** 每次请求某个候选前调用。 */
+  readonly onAttempt?: (key: string) => void
   /** 每次调用确定实际使用的候选时调用（doGenerate 成功或 doStream 选定流）。 */
   readonly onSelected?: (key: string) => void
 }
@@ -235,7 +237,9 @@ export function fallbackLanguageModel(
         last ??= { key: candidate.key, kind: 'unavailable', error: unavailableError(index) }
         continue
       }
-      if (last) options.onFallback?.({ from: last.key, to: candidate.key, kind: last.kind })
+      if (last)
+        options.onFallback?.({ from: last.key, to: candidate.key, kind: last.kind }, last.error)
+      options.onAttempt?.(candidate.key)
       const fail = (error: unknown, kind: FailureKind): undefined => {
         last = { key: candidate.key, kind, error }
         return undefined
