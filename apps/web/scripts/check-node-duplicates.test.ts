@@ -1,37 +1,84 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { findDuplicateSources } from './check-node-duplicates.mjs'
 
+const SHARED = 'packages/shared/src/errors.ts'
+const CODE = '//#region ../packages/shared/src/errors.ts\nvar AppError = class {};\n//#endregion\n'
+const VIRTUAL = '//#region \\0rolldown/runtime.js\nvar __create = Object.create;\n//#endregion\n'
+
 let dir = ''
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'node-duplicates-'))
+})
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+function chunk(file: string, code: string, map?: object) {
+  const path = join(dir, 'server', file)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, code)
+  if (map) writeFileSync(`${path}.map`, JSON.stringify(map))
+}
+const find = () => findDuplicateSources(join(dir, 'server'), dir)
 
 describe('findDuplicateSources', () => {
   it('找出进入多个产物文件的仓库源文件，放行启动文件、第三方依赖与虚拟模块', () => {
-    dir = mkdtempSync(join(tmpdir(), 'node-duplicates-'))
-    const server = join(dir, 'server')
-    mkdirSync(join(server, '_ssr'), { recursive: true })
-    const map = (file: string, sources: (string | null)[]) =>
-      writeFileSync(join(server, file), JSON.stringify({ sources }))
-    map('index.mjs.map', ['../packages/shared/src/errors.ts'])
-    map('application.mjs.map', [
-      '../packages/shared/src/errors.ts',
-      '../src/node/http.ts',
-      '../node_modules/zod/index.js',
-      'virtual:entry',
-      null,
-    ])
-    map('_ssr/ssr.mjs.map', [
-      '../../packages/shared/src/errors.ts',
-      '../../node_modules/zod/index.js',
-      'virtual:entry',
-    ])
-    expect(findDuplicateSources(server, dir)).toEqual({
-      checked: 2,
-      duplicates: [
-        { file: 'packages/shared/src/errors.ts', outputs: ['_ssr/ssr.mjs', 'application.mjs'] },
+    chunk('index.mjs', CODE, { sources: [`../${SHARED}`] })
+    chunk('application.mjs', CODE, {
+      sources: [
+        `../${SHARED}`,
+        '../src/node/http.ts',
+        '../node_modules/zod/index.js',
+        'virtual:entry',
+        null,
       ],
     })
+    chunk('_ssr/ssr.mjs', CODE, {
+      sources: [`../../${SHARED}`, '../../node_modules/zod/index.js', 'virtual:entry'],
+    })
+    expect(find()).toEqual({
+      checked: 2,
+      unverifiable: [],
+      duplicates: [{ file: SHARED, outputs: ['_ssr/ssr.mjs', 'application.mjs'] }],
+    })
+  })
+
+  it('只缺其中一份映射、或映射里没有源文件时，指出是哪个文件', () => {
+    chunk('application.mjs', CODE, { sources: [`../${SHARED}`] })
+    chunk('_ssr/lazy.mjs', CODE)
+    chunk('_ssr/empty.mjs', CODE, { sources: [] })
+    expect(find()).toEqual({
+      checked: 1,
+      unverifiable: [
+        { output: '_ssr/empty.mjs', reason: expect.any(String) },
+        { output: '_ssr/lazy.mjs', reason: expect.any(String) },
+      ],
+      duplicates: [],
+    })
+  })
+
+  it('映射停在第一遍的中间文件时算无法核对，中间文件只有虚拟模块时放行', () => {
+    const intermediate = '../../node_modules/.nitro/vite/services/ssr/assets/a.js'
+    chunk('_ssr/a.mjs', CODE, { sources: [intermediate], sourcesContent: [CODE] })
+    chunk('_ssr/no-content.mjs', CODE, { sources: [intermediate] })
+    chunk('_ssr/runtime.mjs', CODE, {
+      sources: [intermediate],
+      sourcesContent: [`${VIRTUAL}export { __create };\n`],
+    })
+    expect(find().unverifiable.map(({ output }) => output)).toEqual([
+      '_ssr/a.mjs',
+      '_ssr/no-content.mjs',
+    ])
+  })
+
+  it('没有映射的纯转发与打包器运行时放行，混入其他代码就不放行', () => {
+    const forward =
+      'import "./b.mjs";\nimport { a,\n  b } from "./b.mjs";\nexport { a, b as default };\n'
+    chunk('forward.mjs', forward)
+    chunk('_runtime.mjs', `import { createRequire } from "node:module";\n${VIRTUAL}export {};\n`)
+    chunk('mixed.mjs', `${VIRTUAL}${forward}register();\n`)
+    chunk('declared.mjs', 'export var AppError = class {};\n')
+    expect(find().unverifiable.map(({ output }) => output)).toEqual(['declared.mjs', 'mixed.mjs'])
   })
 })

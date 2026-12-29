@@ -1,4 +1,8 @@
 export function findDuplicateSources(
   serverDir: string,
   repoRoot: string,
-): { checked: number; duplicates: { file: string; outputs: string[] }[] }
+): {
+  checked: number
+  unverifiable: { output: string; reason: string }[]
+  duplicates: { file: string; outputs: string[] }[]
+}
