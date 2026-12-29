@@ -1,6 +1,6 @@
 import { isAiFaultInjectionEnabled } from '@saas/config'
 import { type JsonValue, user } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { notFound } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { AdminAccessRevokedError } from '@web/features/admin/action.ts'
@@ -32,7 +32,7 @@ type Failure = { readonly ok: false; readonly error: string; readonly message: s
 function settle(error: unknown): Failure {
   if (error instanceof AdminAccessRevokedError) throw notFound()
   if (error instanceof AppError && error.code === STEP_UP_REQUIRED) throw error
-  if (error instanceof AppError && error.expose && error.status < 500)
+  if (isPublicAppError(error) && error.status < 500)
     return { ok: false, error: error.code, message: error.message }
   throw error
 }

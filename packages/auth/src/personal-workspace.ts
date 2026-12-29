@@ -1,6 +1,7 @@
 import type { TemplateConfig } from '@saas/config'
 import type { Database, Organization } from '@saas/db'
 import { AppError, newId } from '@saas/shared'
+import { log } from '@saas/shared/log'
 import type { BetterAuthOptions } from 'better-auth'
 import { resolveRequestSite } from './site.ts'
 
@@ -107,13 +108,7 @@ export function personalWorkspaceHooks(db: Database, config?: Pick<TemplateConfi
               where user_id = ${user.id} and active_organization_id is null`
           } catch (error) {
             // 不让注册失败：withWorkspace 会补建（design.md 决策 4）
-            console.error(
-              JSON.stringify({
-                event: 'personal_workspace.create_failed',
-                userId: user.id,
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            )
+            log.error('personal_workspace.create_failed', { userId: user.id, error })
           }
         },
       },

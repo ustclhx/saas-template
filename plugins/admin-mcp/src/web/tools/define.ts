@@ -1,6 +1,6 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server'
 import { getSettingDefinition } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import {
   AdminAccessRevokedError,
@@ -104,7 +104,7 @@ function summarizeArguments(
 function mapToolError(error: unknown) {
   if (error instanceof AdminAccessRevokedError)
     return { code: 'ADMIN_ACCESS_REVOKED', message: 'Admin access revoked' }
-  if (error instanceof AppError && error.expose && error.status < 500)
+  if (isPublicAppError(error) && error.status < 500)
     return { code: error.code, message: error.message }
   return { code: 'INTERNAL_ERROR', message: 'Tool execution failed' }
 }

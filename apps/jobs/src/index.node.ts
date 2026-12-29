@@ -2,12 +2,15 @@ import { hostname } from 'node:os'
 import { EnvValidationError, loadEnv } from '@saas/config'
 import { loadNodeEnv } from '@saas/config/node'
 import { AppError } from '@saas/shared'
-import { log } from '@saas/shared/log'
+import { log, redactConsoleErrors } from '@saas/shared/log'
 import { z } from 'zod'
 import templateConfig from '../../../template.config.ts'
 import { initializeNodeObservability } from './node/observability.ts'
 
 declare const __APP_VERSION__: string
+
+// 框架与第三方库直接写到控制台的异常也按结构化日志的规则脱敏
+redactConsoleErrors()
 
 try {
   // 配置错误在创建资源/listen 前失败；不输出原始环境或驱动异常。

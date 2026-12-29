@@ -1,6 +1,6 @@
 import type { Database } from '@saas/db'
 import type { KeyValueStore } from '@saas/platform'
-import { AppError, newId, normalizeSignupEmail } from '@saas/shared'
+import { AppError, isPublicAppError, newId, normalizeSignupEmail } from '@saas/shared'
 import {
   BULK_JOB_TIME_FLOOR,
   bulkJobOutcome,
@@ -448,7 +448,7 @@ export function deletionPlugin(
                 }),
           )
         } catch (error) {
-          if (!(error instanceof AppError)) throw error
+          if (!isPublicAppError(error)) throw error
           throw new APIError(
             error.status === 401
               ? 'UNAUTHORIZED'

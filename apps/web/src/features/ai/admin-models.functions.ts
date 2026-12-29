@@ -1,6 +1,6 @@
 import { defaultPricing, invalidateModelCache, PricingError } from '@saas/ai'
 import { isAiFaultInjectionEnabled } from '@saas/config'
-import { AppError } from '@saas/shared'
+import { isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { withBilling } from '../../server/feature-gates.ts'
@@ -61,7 +61,7 @@ async function safe(action: () => Promise<string>): Promise<Result> {
   } catch (error) {
     rethrowStepUpRequired(error)
     if (error instanceof PricingError) return { ok: false, error: error.code }
-    if (error instanceof AppError)
+    if (isPublicAppError(error))
       return {
         ok: false,
         error: error.code,

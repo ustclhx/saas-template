@@ -1,5 +1,5 @@
 import type { RateLimiter } from '@saas/platform'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
@@ -292,7 +292,7 @@ export function authProtection(options: AuthProtectionOptions) {
     try {
       return (await rateLimiter.limit('auth', key)).success
     } catch (error) {
-      if (!(error instanceof AppError) || error.status !== 503) throw error
+      if (!isPublicAppError(error) || error.status !== 503) throw error
       throw APIError.from('SERVICE_UNAVAILABLE', { code: error.code, message: error.message })
     }
   }
@@ -332,7 +332,7 @@ export function authProtection(options: AuthProtectionOptions) {
                 )
               } catch (error) {
                 // 与 allow() 处理限流 503 相同：AppError 转为 Better Auth 的 APIError，code 与 message 不变
-                if (!(error instanceof AppError)) throw error
+                if (!isPublicAppError(error)) throw error
                 throw APIError.from(error.status === 503 ? 'SERVICE_UNAVAILABLE' : 'FORBIDDEN', {
                   code: error.code,
                   message: error.message,

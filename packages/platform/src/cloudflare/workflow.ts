@@ -11,6 +11,7 @@ import {
   type WorkflowStepEvent,
   type WorkflowStepOptions,
 } from '../index.ts'
+import { storedError, storedMessage } from '../workflow-failure.ts'
 
 function normalizeState<R extends JsonValue>(state: InstanceStatus): WorkflowState<R> {
   // 绑定返回了句柄、状态却是 unknown：不能据此断定实例不存在（调用方会据「不存在」退款），按状态不明报错。
@@ -108,15 +109,16 @@ export function createCloudflareWorkflowStep(step: CloudflareStep): WorkflowStep
       try {
         return await callback()
       } catch (error) {
-        if (!(error instanceof NonRetryableError)) throw error
+        // 先按原异常判断能否重试，再决定交给引擎保存的说明
+        if (!(error instanceof NonRetryableError)) throw storedError(error)
         thrown = error
-        throw new CloudflareNonRetryableError(error.message)
+        throw new CloudflareNonRetryableError(storedMessage(error))
       }
     }
     return start(run).catch((rejection: unknown) => {
       // 重放时引擎可能不再执行回调，此时没有原错误可还原，按原拒绝传播。
       if (!thrown) throw rejection
-      const restored = new NonRetryableError(thrown.message, { cause: rejection })
+      const restored = new NonRetryableError(storedMessage(thrown), { cause: rejection })
       if ('code' in thrown && typeof thrown.code === 'string')
         Object.assign(restored, { code: thrown.code })
       throw restored

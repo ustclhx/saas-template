@@ -3,7 +3,7 @@ import {
   getFileMediaHttpDeps,
   getWorkspaceMediaSubmitOptions,
 } from '@saas/plugin-media/submit.server'
-import { AppError, parseInsufficientCredits } from '@saas/shared'
+import { AppError, isPublicAppError, parseInsufficientCredits } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest, setResponseStatus } from '@tanstack/react-start/server'
 import { sessionFaultAccess } from '@web/features/ai/fault-access.ts'
@@ -91,7 +91,7 @@ export const submitStudio = createServerFn({ method: 'POST' })
       })
       return { ok: true as const, ...task }
     } catch (error) {
-      if (!(error instanceof AppError) || !error.expose) throw error
+      if (!isPublicAppError(error)) throw error
       setResponseStatus(error.status)
       const credits = parseInsufficientCredits(error)
       const field = error.publicDetails?.field

@@ -125,6 +125,7 @@ export async function startWorker(options: {
   port: number
   ready: string
   env?: Record<string, string>
+  onLog?: (text: string) => void
 }): Promise<LocalProcess> {
   hookExit()
   const env: NodeJS.ProcessEnv = {
@@ -150,6 +151,7 @@ export async function startWorker(options: {
   let log = ''
   const keep = (chunk: Buffer) => {
     log = (log + chunk).slice(-20_000)
+    options.onLog?.(String(chunk))
   }
   child.stdout?.on('data', keep)
   child.stderr?.on('data', keep)
@@ -216,6 +218,8 @@ export interface LocalSiteOptions {
   mainOnlyFiles?: Record<string, string>
   /** 改主 Worker 的临时配置，如换成带统计的入口（test/front/rounds）；`directory` 为临时目录 */
   prepareMain?: (config: Config, directory: string) => void
+  /** 逐段收到主 Worker 的全部输出（`main.log()` 只留最近一段） */
+  onMainLog?: (text: string) => void
 }
 
 export interface LocalSite {
@@ -270,6 +274,7 @@ export async function startLocalSite(options: LocalSiteOptions = {}): Promise<Lo
     port: mainPort,
     ready: '/robots.txt',
     env,
+    ...(options.onMainLog ? { onLog: options.onMainLog } : {}),
   })
   const front = await startWorker({
     config: localConfig('front', directory),

@@ -109,7 +109,7 @@ describe('stepUpRequiredMethods', () => {
     ).toEqual(['email_otp', 'password'])
     expect(stepUpRequiredMethods(Object.assign(new Error('x'), { code: 'OTHER' }))).toBeUndefined()
     expect(stepUpRequiredMethods(new Error('plain'))).toBeUndefined()
-    // 经 Server Function 传回浏览器的错误只有 message（$TSR/Error 序列化）
+    // 没有 code 的 Error 按固定的错误消息识别
     expect(stepUpRequiredMethods(new Error('Re-verify your identity to continue'))).toEqual([])
     expect(stepUpRequiredMethods(stepUpRequiredError(['totp']))).toEqual(['totp'])
     // 服务端只带 details（未公开 publicDetails）时同样可读

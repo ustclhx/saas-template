@@ -1,5 +1,5 @@
 import { notFound, type StudioWork, scoped, studioReport, studioWork } from '@saas/db'
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { log } from '@saas/shared/log'
 import { isNotFound } from '@tanstack/react-router'
 import { adminAction } from '@web/features/admin/action.server.ts'
@@ -199,8 +199,8 @@ export async function moderateStudioWorks(
           results.push({ workId: rest, ok: false, code: STUDIO_BATCH_ADMIN_REVOKED })
         break
       }
-      const code = error instanceof AppError ? error.code : 'INTERNAL'
-      if (!(error instanceof AppError && error.expose && error.status < 500))
+      const code = isPublicAppError(error) ? error.code : 'INTERNAL'
+      if (!(isPublicAppError(error) && error.status < 500))
         log.error('studio.moderation.batch_item_failed', {
           workId,
           code,

@@ -1,4 +1,4 @@
-import { AppError } from '@saas/shared'
+import { AppError, isPublicAppError } from '@saas/shared'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { getWebRuntime } from '../../../server/runtime.ts'
@@ -22,7 +22,7 @@ export type StepUpFailure = {
 }
 
 function failure(error: unknown): StepUpFailure {
-  if (!(error instanceof AppError) || error.status >= 500) throw error
+  if (!isPublicAppError(error) || error.status >= 500) throw error
   return {
     ok: false,
     error: error.code,
@@ -80,7 +80,7 @@ export const sendStepUpCode = createServerFn({ method: 'POST' })
         resendAt: sent.resendAt.toISOString(),
       }
     } catch (error) {
-      if (error instanceof AppError && error.code === 'EMAIL_UNAVAILABLE')
+      if (isPublicAppError(error) && error.code === 'EMAIL_UNAVAILABLE')
         return { ok: false as const, error: error.code }
       return failure(error)
     }
