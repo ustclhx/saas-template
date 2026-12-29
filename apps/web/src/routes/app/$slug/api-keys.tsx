@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { createKey, editKey, listKeys } from '../../../features/api-keys/functions.ts'
 import { TopbarPageTitle } from '../../../features/app-shell/bar.tsx'
 import { dataTableLabels } from '../../../features/i18n/table-labels.ts'
+import { isInternalError } from '../../../server/public-error.ts'
 import { templateConfig } from '../../../server/template-config.ts'
 
 export const Route = createFileRoute('/app/$slug/api-keys')({
@@ -34,8 +35,7 @@ function ApiKeysPage() {
       await run()
       await router.invalidate()
     } catch (error) {
-      // 带 code 的是未公开的错误（server/public-error.ts），不把它的 message 给用户看
-      setError(error instanceof Error && !('code' in error) ? error.message : '操作失败')
+      setError(error instanceof Error && !isInternalError(error) ? error.message : '操作失败')
     } finally {
       setPending(false)
     }
