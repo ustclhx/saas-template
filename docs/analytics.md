@@ -65,7 +65,7 @@
 
 一种例外：页面水合前后退到这种地址、又在水合前前进回普通页的，Cloudflare 一直停着，Clarity 与 PostHog 水合后会在普通页正常启动。它们只看到普通页的地址，来源只有域名，不含令牌。
 
-全站的来源策略是 `strict-origin`（`apps/web/src/security-headers.ts`，预渲染页同样带这个响应头；不经过 Worker 的静态资源由 `apps/web/public/_headers` 的 `/*` 规则补上）：不论从哪一页离开，下一页读到的来源只有域名，站外来源的归因不变。服务端函数请求在 `apps/web/src/start.ts` 单独要求完整的同源来源，语言仍按来源页判断；新增代码要读来源页地址的，也要在请求里单独指定。
+全站的来源策略是 `strict-origin`（`apps/web/src/security-headers.ts`，预渲染页同样带这个响应头；不经过 Worker 的静态资源由 `apps/web/public/_headers` 的 `/*` 规则补上）：不论从哪一页离开，下一页读到的来源只有域名，站外来源的归因不变。服务端函数请求在 `apps/web/src/server-fn-fetch.ts` 单独要求完整的同源来源，语言仍按来源页判断；来源页地址带令牌时只给路径，分享页路径里的令牌换成 `:token`；新增代码要读来源页地址的，也要在请求里单独指定。
 
 以上只管模板自己接入的脚本。Cloudflare 后台添加代理的域名后，默认自动注入 Web Analytics（[说明](https://developers.cloudflare.com/web-analytics/get-started/)，2026-12-23 核对），不经过这里的控制；有带令牌地址的站要在后台改成手动安装或关闭。
 

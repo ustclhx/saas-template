@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from '@playwright/test'
 import { PERSONAL_WORKSPACE_NAME } from '@saas/auth'
 import templateConfig from '../../../template.config.ts'
+import { SIGNED_IN_KEY } from '../src/features/i18n/home-locale.ts'
 import {
   APP_URL,
   emailCode,
@@ -483,6 +484,63 @@ for (const locale of enabledLocales) {
         }
       }
       expect(results).toEqual(expected)
+    })
+
+    test(`登录过的人在重置密码页操作、切换语言，令牌只用来重置密码：${locale} → ${other}`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000)
+      const token = 'SECRET-TOKEN'
+      const { invitation } = await invitedAccount(page)
+      // 进过工作台才算登录过：等它写下登录标记
+      await page.goto('/app')
+      await page.waitForFunction((key) => localStorage.getItem(key), SIGNED_IN_KEY)
+      const invited = (language: string) =>
+        `redirect=${encodeURIComponent(localePath(language, `/accept-invitation?id=${invitation.id}`))}`
+      const address = localePath(locale, `/reset-password?${invited(locale)}&token=${token}`)
+      // 直接记浏览器实际发出的请求与请求头：页面跳走后，Playwright 的 allHeaders() 等不到已取消请求的头
+      const sent = new Map<string, { name: string; text: string }>()
+      const headers: { id: string; text: string }[] = []
+      const saves: string[] = []
+      const network = await page.context().newCDPSession(page)
+      network.on('Network.requestWillBeSent', ({ requestId, request }) => {
+        const { pathname } = new URL(request.url)
+        sent.set(requestId, {
+          name: `${request.method} ${pathname}`,
+          text: request.url + (request.postData ?? ''),
+        })
+        if (request.method === 'POST' && pathname.startsWith('/_serverFn/')) saves.push(requestId)
+      })
+      network.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers: values }) =>
+        headers.push({ id: requestId, text: JSON.stringify(values) }),
+      )
+      await network.send('Network.enable')
+      await page.goto(address)
+      await hydrated(page)
+      // 提交：令牌只在请求体里；链接悬停会预取下一页
+      for (const key of ['auth_new_password', 'auth_confirm_new_password'])
+        await page.getByLabel(text(key), { exact: true }).fill('another-horse-battery')
+      await page.getByRole('button', { name: text('auth_update_password') }).click()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.getByRole('link', { name: text('auth_back_to_sign_in'), exact: true }).hover()
+
+      // 登录过的人切换语言先保存到账号，再打开新语言的页面
+      await page.getByRole('button', { name: text('i18n_language'), exact: true }).click()
+      await page
+        .getByRole('menuitem')
+        .and(page.locator(`[hreflang="${other}"]`))
+        .click()
+      await expect(page.locator('html')).toHaveAttribute('lang', other)
+      await hydrated(page)
+      expect(relativeUrl(page)).toBe(localePath(other, `/reset-password?${invited(other)}`))
+
+      const saved = headers.find(({ id }) => id === saves[0])
+      const { Referer: referer } = JSON.parse(saved?.text ?? '{}')
+      expect(new URL(referer).pathname).toBe(localePath(locale, '/reset-password'))
+      expect(headers.filter(({ text }) => text.includes(token))).toEqual([])
+      expect(
+        [...sent.values()].filter(({ text }) => text.includes(token)).map(({ name }) => name),
+      ).toEqual([`GET ${localePath(locale, '/reset-password')}`, 'POST /api/auth/reset-password'])
     })
   }
 }
