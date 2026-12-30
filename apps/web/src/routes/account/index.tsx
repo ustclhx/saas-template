@@ -46,9 +46,17 @@ function AccountPage() {
         credits={account.signupBonusCredits}
         received={account.signupBonusReceived}
       />
-      <PasswordSection user={user} hasPassword={account.hasPassword} />
+      <PasswordSection
+        user={user}
+        hasPassword={account.hasPassword}
+        passwordAvailable={account.passwordAvailable}
+      />
       {account.twoFactorAvailable && (
-        <TwoFactorSection user={user} hasPassword={account.hasPassword} />
+        <TwoFactorSection
+          user={user}
+          hasPassword={account.hasPassword}
+          passwordAvailable={account.passwordAvailable}
+        />
       )}
       <DeletionSection
         accountUserId={user.id}

@@ -82,6 +82,20 @@ describe('邮箱密码', () => {
     expect(sent.map((m) => m.type)).toEqual(['reset-password'])
   })
 
+  it('用邮箱验证码注册、没有密码的账号，经找回密码能设一个并用它登录', async () => {
+    const { post, sent } = setup()
+    const address = email('otp-only')
+    await post('/email-otp/send-verification-otp', { email: address, type: 'sign-in' })
+    const otp = sent.find((message) => message.type === 'otp')?.otp
+    expect((await post('/sign-in/email-otp', { email: address, otp })).status).toBe(200)
+    await post('/request-password-reset', { email: address })
+    const url = sent.find((message) => message.type === 'reset-password')?.url ?? ''
+    const token = new URL(url).pathname.split('/').at(-1)
+    expect((await post('/reset-password', { token, newPassword: PASSWORD })).status).toBe(200)
+    const signIn = await post('/sign-in/email', { email: address, password: PASSWORD })
+    expect(signIn.status).toBe(200)
+  })
+
   it('关闭时注册、登录、找回密码接口都返回错误，不创建用户也不发邮件', async () => {
     silenceExpectedErrors(AUTH_ERROR_LOG)
     // 先在开启时注册一个已有账号，确认关闭后找回密码也不会给已有账号发邮件

@@ -56,3 +56,45 @@ it.each([...locales])('邮件里的失败去处只有登录页路径，失效后
     `${ORIGIN}${login}?error=INVALID_TOKEN`,
   )
 })
+
+it.each([...locales])('找回密码邮件的链接回到同一语言的重置页，失效时也是：%s', async (locale) => {
+  overwriteGetLocale(() => locale)
+  const reset = localizeHref('/reset-password', { locale })
+  let mailed = ''
+  const auth = betterAuth({
+    baseURL: ORIGIN,
+    secret: 'test-secret-test-secret-test-secret-1',
+    database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+    logger: { disabled: true },
+    emailAndPassword: {
+      enabled: true,
+      sendResetPassword: async ({ url }) => {
+        mailed = url
+      },
+    },
+  })
+  const post = (path: string, body: object) =>
+    auth.handler(
+      new Request(`${ORIGIN}/api/auth${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN },
+        body: JSON.stringify(body),
+      }),
+    )
+  const email = 'a@example.com'
+  await post('/sign-up/email', { email, password: 'fixture-password-1', name: 'A' })
+  // 找回密码页传的就是这个写法，由 sign-in-outcome.test.ts 的扫描核对
+  await post('/request-password-reset', {
+    email,
+    redirectTo: loginHref(getLocale(), '/reset-password'),
+  })
+  const opened = async (link: string) => {
+    const response = await auth.handler(new Request(link))
+    return new URL(response.headers.get('location') ?? '', ORIGIN)
+  }
+  const page = await opened(mailed)
+  expect(page.pathname).toBe(reset)
+  expect(page.searchParams.get('token')).toBeTruthy()
+  const expired = await opened(mailed.replace(/reset-password\/[^?]+/, 'reset-password/invalid'))
+  expect(`${expired.pathname}${expired.search}`).toBe(`${reset}?error=INVALID_TOKEN`)
+})

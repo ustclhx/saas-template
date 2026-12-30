@@ -109,6 +109,9 @@ export const ACCOUNT_COPY = {
     get noPassword() {
       return m.account_password_nopassword()
     },
+    get set() {
+      return m.account_password_set()
+    },
   },
   twoFactor: {
     get heading() {
@@ -122,6 +125,9 @@ export const ACCOUNT_COPY = {
     },
     get needsPassword() {
       return m.account_twofactor_needspassword()
+    },
+    get passwordOnly() {
+      return m.account_twofactor_passwordonly()
     },
     get password() {
       return m.account_twofactor_password()

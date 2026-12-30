@@ -43,6 +43,8 @@ import {
   TwoFactorSection,
 } from './account-sections.tsx'
 
+const password = { hasPassword: true, passwordAvailable: true }
+
 afterEach(() => {
   cleanup()
   fetch.mockReset()
@@ -227,7 +229,7 @@ describe('两步验证的状态文字', () => {
           : { status: true, token: 'session', user: {} },
       ),
     )
-    render(<TwoFactorSection user={{ ...user, id: 'user-two-factor' }} hasPassword />)
+    render(<TwoFactorSection user={{ ...user, id: 'user-two-factor' }} {...password} />)
     const section = within(screen.getByRole('region'))
     const state = () => section.getByRole('heading').nextElementSibling?.textContent
     expect(state()).toBe(m.account_twofactor_disabled())
@@ -277,7 +279,7 @@ const FORMS: readonly (readonly [string, () => void, (locale: Locale) => string]
   [
     '改密码表单',
     () => {
-      const { container } = render(<PasswordSection user={user} hasPassword />)
+      const { container } = render(<PasswordSection user={user} {...password} />)
       for (const input of container.querySelectorAll('input'))
         fireEvent.change(input, { target: { value: 'long-enough-1' } })
     },
@@ -286,7 +288,7 @@ const FORMS: readonly (readonly [string, () => void, (locale: Locale) => string]
   [
     '开启两步验证表单',
     () => {
-      const { container } = render(<TwoFactorSection user={user} hasPassword />)
+      const { container } = render(<TwoFactorSection user={user} {...password} />)
       for (const input of container.querySelectorAll('input'))
         fireEvent.change(input, { target: { value: 'long-enough-1' } })
     },
@@ -325,7 +327,7 @@ describe.each(LANGUAGE_PAIRS)('页面语言 %s，另一标签页换成 %s', (pag
 
   it('两次输入的新密码不一致：切换语言并重新渲染后提示仍用页面语言', async () => {
     overwriteGetLocale(() => page)
-    const { rerender } = render(<PasswordSection user={user} hasPassword />)
+    const { rerender } = render(<PasswordSection user={user} {...password} />)
     fireEvent.change(screen.getByLabelText(m.account_password_current({}, { locale: page })), {
       target: { value: 'long-enough-0' },
     })
@@ -338,7 +340,7 @@ describe.each(LANGUAGE_PAIRS)('页面语言 %s，另一标签页换成 %s', (pag
     })
     overwriteGetLocale(() => other)
     // 切换语言后触发同页重新渲染再填入不一致的确认密码，确保校验 schema 显式使用 pageLocale
-    rerender(<PasswordSection user={{ ...user }} hasPassword />)
+    rerender(<PasswordSection user={{ ...user }} {...password} />)
     fireEvent.change(confirmInput, { target: { value: 'long-enough-2' } })
     fireEvent.click(button)
     expect(await screen.findByText(m.account_password_mismatch({}, { locale: page }))).toBeTruthy()

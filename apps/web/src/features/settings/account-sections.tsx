@@ -8,8 +8,8 @@ import {
   SelectTrigger,
   useAppForm,
 } from '@saas/ui'
-import { useRouter } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useId, useState } from 'react'
+import { Link, useRouter } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
 import { baseLocale, isLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { accountAuthClient } from '../auth/auth-client.ts'
@@ -26,6 +26,7 @@ import {
   profileFormSchema,
   totpCodeFormSchema,
 } from './schemas.ts'
+import { Section } from './section.tsx'
 
 // 设置业务沿用原有 TanStack Form + Zod 校验，共享 UI 基础组件与认证客户端。
 
@@ -53,21 +54,6 @@ function FieldErrors({ id, errors }: { readonly id: string; readonly errors: rea
         <li key={m}>{m}</li>
       ))}
     </ul>
-  )
-}
-
-function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  const id = useId()
-  return (
-    <section
-      aria-labelledby={id}
-      className="rounded-xl border bg-card p-6 shadow-sm [&_form]:grid [&_form]:gap-4 [&_form_p]:grid [&_form_p]:gap-2"
-    >
-      <h2 id={id} className="mb-4 font-semibold text-title">
-        {title}
-      </h2>
-      {children}
-    </section>
   )
 }
 
@@ -305,10 +291,10 @@ export function EmailVerificationSection({
 export function PasswordSection({
   user,
   hasPassword,
+  passwordAvailable,
 }: {
   readonly user: Pick<User, 'id'>
-  readonly hasPassword: boolean
-}) {
+} & Pick<AccountView, 'hasPassword' | 'passwordAvailable'>) {
   const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
@@ -332,6 +318,13 @@ export function PasswordSection({
     return (
       <Section title={copy.heading}>
         <p>{copy.noPassword}</p>
+        {passwordAvailable && (
+          <p>
+            <Link to="/forgot-password" className="underline">
+              {copy.set}
+            </Link>
+          </p>
+        )}
       </Section>
     )
   }
@@ -379,10 +372,10 @@ export function PasswordSection({
 export function TwoFactorSection({
   user,
   hasPassword,
+  passwordAvailable,
 }: {
   readonly user: User
-  readonly hasPassword: boolean
-}) {
+} & Pick<AccountView, 'hasPassword' | 'passwordAvailable'>) {
   const router = useRouter()
   const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
@@ -436,7 +429,8 @@ export function TwoFactorSection({
   if (!hasPassword) {
     return (
       <Section title={copy.heading}>
-        <p>{copy.needsPassword}</p>
+        {/* 没开邮箱密码登录时设不了密码，不能叫人先去设 */}
+        <p>{passwordAvailable ? copy.needsPassword : copy.passwordOnly}</p>
       </Section>
     )
   }
