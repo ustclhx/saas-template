@@ -139,11 +139,14 @@ describe('toTemplate', () => {
 
 describe('邀请邮件的正文与页面用同一种语言', () => {
   // 固定两种站点配置，不随项目启用哪些语言变
-  const site = (i18n: { enabled: boolean; locales: string[] }) =>
-    vi.spyOn(templateConfig, 'i18n', 'get').mockReturnValue({ ...i18n, defaultLocale: 'en' })
+  const { i18n: own } = templateConfig
+  const site = (i18n: Pick<typeof own, 'enabled' | 'locales'>) =>
+    vi
+      .spyOn(templateConfig, 'i18n', 'get')
+      .mockReturnValue({ ...own, ...i18n, defaultLocale: 'en' })
   afterEach(() => vi.restoreAllMocks())
 
-  it.each([
+  it.each<[string, Pick<typeof own, 'enabled' | 'locales'>, string | null, string]>([
     ['双语站的中文用户', { enabled: true, locales: ['en', 'zh'] }, 'zh', 'zh'],
     ['地区写法不同的中文用户', { enabled: true, locales: ['en', 'zh'] }, 'zh-CN', 'zh'],
     ['没注册的收件人', { enabled: true, locales: ['en', 'zh'] }, null, 'en'],
