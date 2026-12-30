@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type Browser, expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
 import { hydrated, message } from './fixtures.ts'
@@ -213,7 +214,8 @@ test('站内进入时读取失败：读屏能听到失败提示，键盘重试�
 
 const HEADER = new URL('../src/features/marketing/site-header.tsx', import.meta.url)
 /** 由模板生成的项目根目录有这个文件，页头可能换成了自己的写法 */
-const derived = existsSync(new URL('../../../.template-base.json', import.meta.url))
+const root = fileURLToPath(new URL('../../..', import.meta.url))
+const derived = existsSync(join(root, '.template-base.json'))
 
 test('认得出页头定价链接是不是路由链接，写法不同不影响', () => {
   const header = (link: string, name = 'Link') =>

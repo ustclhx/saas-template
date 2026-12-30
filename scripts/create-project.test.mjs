@@ -21,6 +21,7 @@ import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
 import { importsOfFiles } from './check-deps.mjs'
+import { findCacheHazards, readRepo } from './check-turbo-inputs.mjs'
 import { PLACEHOLDER_REGION } from './deploy/placement.mjs'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
 import { frontWorkerProblems } from './production/check-front-worker.mjs'
@@ -1438,7 +1439,7 @@ async function droppedImports(target, sourceFiles) {
 
 // 不装依赖、不构建：真实副本类型检查要等 Nightly 才跑，这里先拦住
 for (const target of ['selfhost', 'cloudflare'])
-  generatorTest(`${target} 副本保留的文件不引用被生成器去掉的文件`, async (t) => {
+  generatorTest(`${target} 副本保留的文件不引用被生成器去掉的文件，缓存输入也完整`, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), 'bootstrap-dropped-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
     const root = fileURLToPath(new URL('..', import.meta.url))
@@ -1462,6 +1463,10 @@ for (const target of ['selfhost', 'cloudflare'])
           '\n',
         )}\n把用到它的部分移到同样会被去掉的文件里，或让 scripts/create-project.mjs 保留它。`,
     )
+    // 副本比模板多出 .template-base.json 等文件，引用它们时模板自己的检查看不到
+    git(output, 'init', '--quiet')
+    git(output, 'add', '--all')
+    assert.deepEqual(findCacheHazards(readRepo(output)), [])
     // 自托管去掉的最多，上面几处在这里都应出现；没出现说明名单过期
     if (target === 'selfhost')
       for (const [file, paths] of Object.entries(droppedImportsAllowed))
