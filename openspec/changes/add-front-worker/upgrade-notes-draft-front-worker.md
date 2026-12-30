@@ -240,7 +240,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
 - 对你的影响：首页脚本上限不变。项目自己的页面写了加载骨架却没有单独拆出来的（包括和页面组件拆在同一组的），单元测试会失败并列出是哪几个文件。
 - 要你做什么：
   - 从 `features/auth/auth-client.ts` 导入 `AFTER_SIGN_IN_PATH`、`safeAppDestination`、`requestedDestination`、`signInDestination` 或 `signInCallbackURL` 的，改从 `features/auth/sign-in-destination.ts` 导入；导入 `requestLogPath` 的，改从 `features/seo/request-log-path.ts` 导入。类型检查会报出没改的地方。
-  - 自己的页面有 `pendingComponent` 的，在同一个路由选项里加上 `codeSplitGroupings`，让骨架独占一组，写法照测试的报错。
+  - 自己的页面有 `pendingComponent` 的，在同一个路由选项里加上 `codeSplitGroupings`，让骨架独占一组，写法照测试的报错。骨架不要从路由文件里导出，导出的拆不出去；几处共用的移到单独的文件。
   - 从 `features/marketing/pricing-page.tsx` 导入 `PricingHero`、`PricingHeading`、`PricingFacts`、`PricingBody`、`PricingFaq`、`PricingSkeleton` 或 `PricingState` 的，改从 `features/marketing/pricing-frame.tsx` 导入；改过这几段样式或文字的，把改动挪过去。类型检查会报出没改的导入。
 
 ### 前置的项目规则能读到公开配置

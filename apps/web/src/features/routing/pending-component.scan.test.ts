@@ -34,26 +34,72 @@ const option = (object: Node, name: string) =>
       ((!computed && key.name === name) || (key.type === 'Literal' && key.value === name)),
   )
 
+const ROUTE_FACTORIES = new Set([
+  'createFileRoute',
+  'createRootRoute',
+  'createRootRouteWithContext',
+])
+
+/** 路由创建调用收到的选项对象：`createFileRoute('/x')({…})`、`createRootRoute({…})`；选项先存进变量的，取变量的值 */
+function routeOptions(program: unknown): Node[] {
+  const nodes = [...walk(program)]
+  const resolve = (value: unknown): unknown =>
+    isNode(value) && value.type === 'Identifier'
+      ? nodes.find(
+          ({ type, id }) => type === 'VariableDeclarator' && isNode(id) && id.name === value.name,
+        )?.init
+      : value
+  return nodes
+    .filter(({ type, callee }) => {
+      if (type !== 'CallExpression' || !isNode(callee)) return false
+      const factory = callee.type === 'CallExpression' ? callee.callee : callee
+      return isNode(factory) && ROUTE_FACTORIES.has(String(factory.name))
+    })
+    .map((call) => resolve((call.arguments as unknown[])[0]))
+    .filter((value): value is Node => isNode(value) && value.type === 'ObjectExpression')
+}
+
+/** 本文件导出的名字（本地名）：`export function A`、`export const A`、`export { A }`、`export default A` */
+function exportedNames(program: unknown): Set<unknown> {
+  const names = new Set<unknown>()
+  for (const { type, declaration, specifiers, source } of walk(program)) {
+    if (type !== 'ExportNamedDeclaration' && type !== 'ExportDefaultDeclaration') continue
+    if (isNode(declaration)) {
+      if (declaration.type === 'Identifier') names.add(declaration.name)
+      if (isNode(declaration.id)) names.add(declaration.id.name)
+      // 解构导出（`export const { A } = …`）里的名字也算
+      for (const { id } of (declaration.declarations ?? []) as Node[])
+        for (const node of walk(id)) if (node.type === 'Identifier') names.add(node.name)
+    }
+    if (!source)
+      for (const { local } of (specifiers ?? []) as Node[]) if (isNode(local)) names.add(local.name)
+  }
+  return names
+}
+
 /**
- * 骨架留在路由表里，或与页面组件同组时为 true。拆包设置只认与骨架写在同一个选项对象里的：拆包插件也只读这一个对象，文件里别处的不算。
- * 写成方法（`pendingComponent() {}`）的不会被拆出去。
+ * 骨架留在路由表里，或与页面组件同组时为 true。只看路由自己的选项对象，拆包设置也只认写在这个对象里的，与拆包插件一致。
+ * 写成方法（`pendingComponent() {}`）的，以及被本文件导出的骨架，插件都不拆，写了分组也留在路由表里。
  */
 function skeletonNotAlone(source: string): boolean {
   const { program, errors } = parseSync('route.tsx', source)
   if (errors.length > 0) throw new Error('路由文件解析失败')
-  return [...walk(program)].some((node) => {
-    if (node.type !== 'ObjectExpression') return false
-    const skeleton = option(node, 'pendingComponent')
+  return routeOptions(program).some((options) => {
+    const skeleton = option(options, 'pendingComponent')
     if (!skeleton) return false
-    const groups = option(node, 'codeSplitGroupings')
+    // 骨架直接用或在行内组件里用到的名字；Route 是每个路由都导出的，不算
+    const names = exportedNames(program)
+    const exported = [...walk(skeleton.value)].some(
+      ({ type, name }) => /^(?:JSX)?Identifier$/.test(type) && name !== 'Route' && names.has(name),
+    )
     // 骨架要独占一组：与页面组件同组时，网速慢就得等整页下载完才看得到它
-    const alone = [...walk(groups?.value)].some(
+    const alone = [...walk(option(options, 'codeSplitGroupings')?.value)].some(
       ({ type, elements }) =>
         type === 'ArrayExpression' &&
         (elements as (Node | null)[]).length === 1 &&
         (elements as (Node | null)[])[0]?.value === 'pendingComponent',
     )
-    return skeleton.method === true || !alone
+    return skeleton.method === true || exported || !alone
   })
 }
 
@@ -114,6 +160,40 @@ describe('路由的加载骨架不进每页都下载的路由表', () => {
     ).toBe(false)
   })
 
+  it('被本文件导出的骨架拆不出去，要报；路由选项以外的对象不管', () => {
+    const split = `export const Route = createFileRoute('/x')({
+      codeSplitGroupings: [['component'], ['pendingComponent']],
+      component: Page,
+      pendingComponent: Skeleton,
+    })\n`
+    expect(skeletonNotAlone(`function Skeleton() { return null }\n${split}`)).toBe(false)
+    for (const declared of [
+      'export function Skeleton() { return null }\n',
+      'export const Skeleton = () => null\n',
+      'const Skeleton = () => null\nexport { Skeleton }\n',
+      'const Skeleton = () => null\nexport { Skeleton as Loading }\n',
+      'export default function Skeleton() { return null }\n',
+    ])
+      expect(skeletonNotAlone(declared + split), declared).toBe(true)
+
+    const inline = split.replace('Skeleton', '() => <Skeleton to={Route.fullPath} />')
+    expect(skeletonNotAlone(`const Skeleton = () => null\n${inline}`)).toBe(false)
+    expect(skeletonNotAlone(`export const Skeleton = () => null\n${inline}`)).toBe(true)
+
+    const plain = "export const Route = createFileRoute('/x')({ component: Page })\n"
+    expect(skeletonNotAlone(`const story = { pendingComponent: Skeleton }\n${plain}`)).toBe(false)
+    expect(skeletonNotAlone(`preview({ pendingComponent: Skeleton })\n${plain}`)).toBe(false)
+    // 选项先存进变量、根路由，都是真的路由选项
+    expect(
+      skeletonNotAlone(
+        "const options = { pendingComponent: Skeleton }\nexport const Route = createFileRoute('/x')(options)",
+      ),
+    ).toBe(true)
+    expect(
+      skeletonNotAlone('export const Route = createRootRoute({ pendingComponent: Skeleton })'),
+    ).toBe(true)
+  })
+
   it('.ts 与 .tsx 路由都查，.lazy 与测试不查', () => {
     expect(
       ['a.ts', 'a.tsx', 'a.lazy.tsx', 'a.lazy.ts', 'a.test.ts', 'a.test.tsx', 'a.d.ts'].filter(
@@ -129,7 +209,7 @@ describe('路由的加载骨架不进每页都下载的路由表', () => {
     expect(files.length).toBeGreaterThan(0)
     expect(
       files.filter((file) => skeletonNotAlone(readFileSync(join(ROOT, file), 'utf8'))),
-      "这些路由的加载骨架会随每个页面下载，或要等整页下载完才显示：在 createFileRoute 的选项里加 codeSplitGroupings: [['component'], ['pendingComponent'], ['errorComponent']]，骨架独占一组，把路由写了的组件都列进去",
+      "这些路由的加载骨架会随每个页面下载，或要等整页下载完才显示：在 createFileRoute 的选项里加 codeSplitGroupings: [['component'], ['pendingComponent'], ['errorComponent']]，骨架独占一组，把路由写了的组件都列进去；骨架不要从路由文件里导出，要共用就移到单独的文件",
     ).toEqual([])
   })
 

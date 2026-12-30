@@ -62,6 +62,12 @@ function notices(root) {
   return found
 }
 
+/** 只写停在哪一步、类型与固定的原因：说明文字可能带日志内容 */
+function stopped(step, error) {
+  const kind = error instanceof Error ? error.name : typeof error
+  return `检查没有跑完：停在${step}（${kind === 'LocalSiteError' ? error.reason : kind}）`
+}
+
 async function main() {
   const root = fileURLToPath(new URL('../../', import.meta.url))
   const { startLocalSite } = await import('../../scripts/local-site.ts')
@@ -232,11 +238,10 @@ async function main() {
     if (count(log) + count(events.join('\n')) > 0)
       failures.push('汇总：日志或事件里有不该出现的内容')
   } catch (error) {
-    // 只报停在哪一步、类型与固定的原因：说明文字可能带日志内容
-    const kind = error instanceof Error ? error.name : typeof error
-    failures.push(`检查没有跑完：停在${step}（${kind === 'LocalSiteError' ? error.reason : kind}）`)
+    failures.push(stopped(step, error))
   } finally {
-    await site?.stop()
+    // 停不下来也要继续：先记下，再关监听器、输出汇总
+    await site?.stop().catch((error) => failures.push(stopped('结束最后的站点', error)))
     sentry.close()
     database.close()
   }
