@@ -6,7 +6,7 @@ import { m } from '../../paraglide/messages.js'
 import { getLocale, isLocale, type Locale } from '../../paraglide/runtime.js'
 import { pageAccountId } from '../auth/page-account.ts'
 import { languageOptions } from '../seo/alternates.ts'
-import { isAppAreaPath, NOT_FOUND_PATH } from './app-area.ts'
+import { isAppAreaPath } from './app-area.ts'
 import { rememberHomeLocale, signedInHint } from './home-locale.ts'
 import { usePageAlternates } from './page-alternates.ts'
 import { usePageLocale } from './page-locale.ts'
@@ -41,10 +41,7 @@ export function LanguageControls({
   query?: (locale: Locale) => string
 } = {}) {
   const floating = placement === 'floating'
-  // 守卫改写成 404 的地址没有其他语言版本，切换语言时去那种语言的首页
-  const pathname = useLocation({
-    select: (location) => (location.pathname.startsWith(NOT_FOUND_PATH) ? '/' : location.pathname),
-  })
+  const pathname = useLocation({ select: (location) => location.pathname })
   const alternates = usePageAlternates()
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)

@@ -1,6 +1,5 @@
 import { log } from '@saas/shared/log'
 import type { WebRuntime } from '../../server/runtime.ts'
-import { NOT_FOUND_PATH } from '../i18n/app-area.ts'
 import { isAdminNotFound, requireAdmin } from './guard.ts'
 
 /**
@@ -18,6 +17,8 @@ import { isAdminNotFound, requireAdmin } from './guard.ts'
  */
 
 export const ADMIN_PATH = '/admin'
+/** 保证不存在的路径（不要为它新增路由） */
+export const NOT_FOUND_PATH = '/__not-found'
 
 export function isGatedAdminPath(pathname: string): boolean {
   if (pathname.length > 1 && pathname.endsWith('/')) return false

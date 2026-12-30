@@ -1,7 +1,7 @@
 import { createRouter } from '@tanstack/react-router'
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { RootError, RootNotFound } from './features/app-shell/root-fallbacks.project.tsx'
-import { installMissingPageLocale, localeRewrite } from './features/i18n/routing.ts'
+import { localeRewrite } from './features/i18n/routing.ts'
 import { routeTree } from './routeTree.gen'
 import { securityNonce } from './security-context.server.ts'
 import { templateConfig } from './server/template-config.ts'
@@ -10,12 +10,7 @@ const getNonce = createIsomorphicFn()
   .server(() => securityNonce())
   .client(() => undefined)
 
-const prepareLocale = createIsomorphicFn()
-  .server(() => {})
-  .client(installMissingPageLocale)
-
 export function getRouter() {
-  prepareLocale()
   // 保留文件路由类型供同一源码编译；关闭模块的页面不加入运行时路由树。
   if (!templateConfig.marketing.enabled) {
     routeTree.addChildren(
