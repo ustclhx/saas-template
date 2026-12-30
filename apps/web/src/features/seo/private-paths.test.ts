@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { frontSecurity } from '../../../scripts/build-front.ts'
 import { geoPlan, robotsAllows } from '../../../scripts/check-geo.mjs'
 import { analyzeLinkGraph, resolveLinkingConfig } from '../../../scripts/check-links-graph.mjs'
 import { templateConfig } from '../../server/template-config.ts'
@@ -54,29 +53,27 @@ describe('私有路径与响应头：按规范化后的地址判断', () => {
     },
   )
 
-  it.each(['front/index.ts', 'server.ts', 'server.node.ts', 'node/http.ts'])(
-    '%s 用同一个判断',
-    (file) => {
-      const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
-      expect(source).toMatch(/noindex: isPrivateRoute\(pathname, /)
-    },
-  )
+  // 前置 Worker 的同一条在 scripts/build-front.test.ts：自托管项目不带前置
+  it.each(['server.ts', 'server.node.ts', 'node/http.ts'])('%s 用同一个判断', (file) => {
+    const source = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
+    expect(source).toMatch(/noindex: isPrivateRoute\(pathname, /)
+  })
 })
 
 describe('项目登记的私有路径', () => {
-  it('robots.txt、页面标签、前置与主程序的响应头、上线检查都认', () => {
+  // 前置 Worker 的响应头在 scripts/build-front.test.ts 核对
+  it('robots.txt、页面标签、主程序的响应头、上线检查都认', () => {
     const rules = robots(origin)
       .split('\n')
       .flatMap((line) => {
         const [, kind, path] = /^(Allow|Disallow): (.*)$/.exec(line) ?? []
         return path ? [{ allow: kind === 'Allow', path }] : []
       })
-    const front = frontSecurity({}).privatePaths
     const checked = geoPlan({ baseUrl: origin, config: templateConfig, projectFacts: {} })
     for (const path of ['/create', ...(other ? [localizedPath('/create', other)] : [])]) {
       expect(robotsAllows(rules, `${path}/1`), path).toBe(false)
-      expect(isPrivateRoute(`${path}.html`, front), path).toBe(true)
-      expect(isPrivateRoute(`${path}/1`, privatePaths), path).toBe(true)
+      for (const address of [`${path}.html`, `${path}/1`])
+        expect(isPrivateRoute(address, privatePaths), address).toBe(true)
       expect(checked.privatePaths, path).toContain(path)
     }
     expect(privateMeta('/create/1')).toEqual([{ name: 'robots', content: 'noindex, nofollow' }])

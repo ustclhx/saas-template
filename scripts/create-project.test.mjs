@@ -14,12 +14,14 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/unstable/ast'
 import { createVirtualFileSystem } from 'typescript/unstable/fs'
 import { API } from 'typescript/unstable/sync'
+import { importsOfFiles } from './check-deps.mjs'
+import { findCacheHazards, readRepo } from './check-turbo-inputs.mjs'
 import { PLACEHOLDER_REGION } from './deploy/placement.mjs'
 import { PLACEHOLDER_ID } from './deploy/resources-lib.mjs'
 import { frontWorkerProblems } from './production/check-front-worker.mjs'
@@ -1397,6 +1399,83 @@ generatorTest('template-only / staging-only 标记嵌套或不成对时生成失
   assert.equal(projectText(text, 'docs/x.md', { staging: 'off' }), 'keep\nend\n')
   assert.equal(projectText(text, 'docs/x.md', { staging: 'on' }), 'keep\nstaging step\nend\n')
 })
+
+// 引用了被去掉的文件、但在副本里不会出错的几处；处理掉以后要从这里删除
+const droppedImportsAllowed = {
+  // 运行时先判断有没有前置，自托管走不到这一句
+  'apps/web/scripts/check-critical-css.mjs': ['apps/web/scripts/local-site.ts'],
+  'apps/web/scripts/check-links.mjs': ['apps/web/scripts/local-site.ts'],
+  'apps/web/scripts/local-demo.mjs': [
+    'apps/web/scripts/build-front.ts',
+    'apps/web/scripts/local-site.ts',
+  ],
+  'scripts/check-worker-budget.test.mjs': ['apps/web/scripts/build-front.ts'],
+  // 同步脚本始终从模板仓库的克隆运行，不用副本里的这一份
+  'scripts/template-sync.mjs': ['scripts/template-release.mjs'],
+  'scripts/template-sync/generate.mjs': ['scripts/template-release.mjs'],
+  'scripts/template-sync/upgrades.mjs': ['scripts/template-release.mjs'],
+}
+
+/** 副本保留的代码里，引用了来源有、副本没有的文件的每一处 */
+async function droppedImports(target, sourceFiles) {
+  const dropped = new Set(sourceFiles.filter((path) => !existsSync(join(target, path))))
+  const kept = sourceFiles.filter((path) => /\.[cm]?[jt]sx?$/.test(path) && !dropped.has(path))
+  const texts = await Promise.all(
+    kept.map(async (path) => [path, await readFile(join(target, path), 'utf8')]),
+  )
+  const found = []
+  for (const [file, imports] of importsOfFiles(Object.fromEntries(texts)))
+    for (const { specifier, line } of imports) {
+      const [bare] = specifier.split(/[?#]/, 1)
+      const path = bare.startsWith('.')
+        ? posix.join(posix.dirname(file), bare)
+        : bare.startsWith('@web/') && `apps/web/src/${bare.slice('@web/'.length)}`
+      const hit =
+        path && ['', '.ts', '.tsx', '.mjs', '/index.ts'].find((end) => dropped.has(path + end))
+      if (typeof hit === 'string') found.push({ file, line, path: path + hit })
+    }
+  return found
+}
+
+// 不装依赖、不构建：真实副本类型检查要等 Nightly 才跑，这里先拦住
+for (const target of ['selfhost', 'cloudflare'])
+  generatorTest(`${target} 副本保留的文件不引用被生成器去掉的文件，缓存输入也完整`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'bootstrap-dropped-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const sourceFiles = git(root, 'ls-files', '-co', '--exclude-standard')
+      .split('\n')
+      .filter((path) => existsSync(join(root, path)))
+    const { target: output } = await createProject({
+      name: 'acme',
+      domain: 'acme.example',
+      target,
+      output: join(dir, 'acme'),
+    })
+    const found = await droppedImports(output, sourceFiles)
+    const problems = found.filter(({ file, path }) => !droppedImportsAllowed[file]?.includes(path))
+    assert.deepEqual(
+      problems,
+      [],
+      `${problems
+        .map(({ file, line, path }) => `${file}:${line} 引用了 ${path}，${target} 副本里没有后者`)
+        .join(
+          '\n',
+        )}\n把用到它的部分移到同样会被去掉的文件里，或让 scripts/create-project.mjs 保留它。`,
+    )
+    // 副本比模板多出 .template-base.json 等文件，引用它们时模板自己的检查看不到
+    git(output, 'init', '--quiet')
+    git(output, 'add', '--all')
+    assert.deepEqual(findCacheHazards(readRepo(output)), [])
+    // 自托管去掉的最多，上面几处在这里都应出现；没出现说明名单过期
+    if (target === 'selfhost')
+      for (const [file, paths] of Object.entries(droppedImportsAllowed))
+        for (const path of paths)
+          assert.ok(
+            found.some((item) => item.file === file && item.path === path),
+            `${file} 已不再引用 ${path}，从 droppedImportsAllowed 删掉`,
+          )
+  })
 
 generatorTest('自托管副本不带前置 Worker，再次作为来源也能生成', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'bootstrap-selfhost-front-'))

@@ -203,7 +203,9 @@ describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未
       const html = document.body.innerHTML
       expect(offerPrices(html)).toEqual(prices)
       // 发布后检查用同一个判断：年付价默认不展开，也要在页面文字里
-      expect(inspectPricingHtml(`<html lang="en">${html}</html>`, 'en')).toEqual({})
+      expect(inspectPricingHtml(`<html lang="${baseLocale}">${html}</html>`, baseLocale)).toEqual(
+        {},
+      )
       expect(pricing.read).not.toHaveBeenCalled()
     },
   )
@@ -230,8 +232,8 @@ describe.skipIf(!templateConfig.billing.enabled)('定价页：目录为空且未
     pricing.load.mockResolvedValue({ plans, prices: [], providers })
     await openPricing()
     expect(empty() !== null).toBe(plans.length === 0)
-    const html = `<html lang="en">${document.body.innerHTML}</html>`
-    expect(inspectPricingHtml(html, 'en')).toEqual({ empty: true })
+    const html = `<html lang="${baseLocale}">${document.body.innerHTML}</html>`
+    expect(inspectPricingHtml(html, baseLocale)).toEqual({ empty: true })
   })
 
   it('应用打不开时：价格与报价照常，付费按钮不可点、没有去应用的链接；只是没配支付渠道时链接照旧', async () => {
