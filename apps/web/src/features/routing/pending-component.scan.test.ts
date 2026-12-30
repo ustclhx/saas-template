@@ -1,5 +1,7 @@
 import { existsSync, globSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
 
@@ -25,82 +27,117 @@ function* walk(value: unknown): Generator<Node> {
   }
 }
 
-/** 对象里直接写的某个选项，键带不带引号都认 */
-const option = (object: Node, name: string) =>
-  (object.properties as Node[]).find(
-    ({ type, key, computed }) =>
-      type === 'Property' &&
-      isNode(key) &&
-      ((!computed && key.name === name) || (key.type === 'Literal' && key.value === name)),
-  )
-
-const ROUTE_FACTORIES = new Set([
-  'createFileRoute',
-  'createRootRoute',
-  'createRootRouteWithContext',
-])
-
-/** 路由创建调用收到的选项对象：`createFileRoute('/x')({…})`、`createRootRoute({…})`；选项先存进变量的，取变量的值 */
-function routeOptions(program: unknown): Node[] {
-  const nodes = [...walk(program)]
-  const resolve = (value: unknown): unknown =>
-    isNode(value) && value.type === 'Identifier'
-      ? nodes.find(
-          ({ type, id }) => type === 'VariableDeclarator' && isNode(id) && id.name === value.name,
-        )?.init
-      : value
-  return nodes
-    .filter(({ type, callee }) => {
-      if (type !== 'CallExpression' || !isNode(callee)) return false
-      const factory = callee.type === 'CallExpression' ? callee.callee : callee
-      return isNode(factory) && ROUTE_FACTORIES.has(String(factory.name))
-    })
-    .map((call) => resolve((call.arguments as unknown[])[0]))
-    .filter((value): value is Node => isNode(value) && value.type === 'ObjectExpression')
+/** 拆包器给出的语法路径与变量绑定（Babel），只写用到的部分 */
+interface BabelPath {
+  readonly node: Node
+  readonly parentPath: BabelPath | null
+  readonly scope: { readonly bindings: Record<string, Binding> }
+}
+interface Binding {
+  readonly path: BabelPath
+  readonly referencePaths: readonly BabelPath[]
+}
+interface Splitter {
+  detectCodeSplitGroupingsFromRoute(options: { code: string }): { groupings?: string[][] }
+  compileCodeSplitReferenceRoute(options: object): { code: string } | null
+  compileCodeSplitVirtualRoute(options: object): { code: string }
 }
 
-/** 本文件导出的名字（本地名）：`export function A`、`export const A`、`export { A }`、`export default A` */
-function exportedNames(program: unknown): Set<unknown> {
-  const names = new Set<unknown>()
-  for (const { type, declaration, specifiers, source } of walk(program)) {
-    if (type !== 'ExportNamedDeclaration' && type !== 'ExportDefaultDeclaration') continue
-    if (isNode(declaration)) {
-      if (declaration.type === 'Identifier') names.add(declaration.name)
-      if (isNode(declaration.id)) names.add(declaration.id.name)
-      // 解构导出（`export const { A } = …`）里的名字也算
-      for (const { id } of (declaration.declarations ?? []) as Node[])
-        for (const node of walk(id)) if (node.type === 'Identifier') names.add(node.name)
+/** 构建时用的那一份路由拆包器；它不公开导出编译函数，按依赖关系找到安装位置直接引用 */
+async function installedSplitter(): Promise<Splitter> {
+  let from = join(import.meta.dirname, '../../../package.json')
+  for (const name of [
+    '@tanstack/react-start',
+    '@tanstack/start-plugin-core',
+    '@tanstack/router-plugin',
+  ])
+    from = createRequire(from).resolve(`${name}/package.json`)
+  return import(pathToFileURL(join(dirname(from), 'dist/esm/core/code-splitter/compilers.js')).href)
+}
+const splitter = await installedSplitter()
+
+/** 路由没写 codeSplitGroupings 时拆包器的默认分组，骨架不在里面 */
+const DEFAULT_GROUPINGS = [['component'], ['errorComponent'], ['notFoundComponent']]
+
+const isInside = (path: BabelPath | null, nodes: ReadonlySet<Node>): boolean =>
+  path !== null && (nodes.has(path.node) || isInside(path.parentPath, nodes))
+
+const EXPORTS = new Set(['ExportNamedDeclaration', 'ExportDefaultDeclaration', 'ExportSpecifier'])
+const isExported = ({ path, referencePaths }: Binding) => {
+  for (let at: BabelPath | null = path; at; at = at.parentPath)
+    if (EXPORTS.has(at.node.type)) return true
+  return referencePaths.some(({ parentPath }) => EXPORTS.has(parentPath?.node.type ?? ''))
+}
+
+/** 骨架直接或经本文件其他变量用到了被导出的内容；按变量绑定判断，同名的属性、参数和局部变量不算 */
+function usesExported(skeleton: Node, program: BabelPath): boolean {
+  const reached = new Set([skeleton])
+  // Route 是每个路由都导出的，不算
+  const pending = new Map(Object.entries(program.scope.bindings))
+  pending.delete('Route')
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const [name, binding] of pending) {
+      if (!binding.referencePaths.some((path) => isInside(path, reached))) continue
+      if (isExported(binding)) return true
+      reached.add(binding.path.node)
+      pending.delete(name)
+      grew = true
     }
-    if (!source)
-      for (const { local } of (specifiers ?? []) as Node[]) if (isNode(local)) names.add(local.name)
   }
-  return names
+  return false
 }
 
 /**
- * 骨架留在路由表里，或与页面组件同组时为 true。只看路由自己的选项对象，拆包设置也只认写在这个对象里的，与拆包插件一致。
- * 写成方法（`pendingComponent() {}`）的，以及被本文件导出的骨架，插件都不拆，写了分组也留在路由表里。
+ * 骨架留在路由表里，或与页面组件同组时为 true。选项对象由拆包器自己找，是否拆开看它的输出；
+ * 写成方法的、直接被导出的骨架它都不拆。骨架用到的导出内容它会留在路由文件里，也算没拆出去。
  */
-function skeletonNotAlone(source: string): boolean {
-  const { program, errors } = parseSync('route.tsx', source)
-  if (errors.length > 0) throw new Error('路由文件解析失败')
-  return routeOptions(program).some((options) => {
-    const skeleton = option(options, 'pendingComponent')
-    if (!skeleton) return false
-    // 骨架直接用或在行内组件里用到的名字；Route 是每个路由都导出的，不算
-    const names = exportedNames(program)
-    const exported = [...walk(skeleton.value)].some(
-      ({ type, name }) => /^(?:JSX)?Identifier$/.test(type) && name !== 'Route' && names.has(name),
-    )
-    // 骨架要独占一组：与页面组件同组时，网速慢就得等整页下载完才看得到它
-    const alone = [...walk(option(options, 'codeSplitGroupings')?.value)].some(
-      ({ type, elements }) =>
-        type === 'ArrayExpression' &&
-        (elements as (Node | null)[]).length === 1 &&
-        (elements as (Node | null)[])[0]?.value === 'pendingComponent',
-    )
-    return skeleton.method === true || exported || !alone
+function skeletonNotAlone(code: string): boolean {
+  let skeleton: Node | undefined
+  let exported = false
+  const output = splitter.compileCodeSplitReferenceRoute({
+    code,
+    filename: 'route.tsx',
+    id: 'route.tsx',
+    codeSplitGroupings:
+      splitter.detectCodeSplitGroupingsFromRoute({ code }).groupings ?? DEFAULT_GROUPINGS,
+    targetFramework: 'react',
+    addHmr: false,
+    compilerPlugins: [
+      {
+        name: 'pending-component-scan',
+        onRouteOptions(found: { routeOptions: Node; programPath: BabelPath }) {
+          skeleton = (found.routeOptions.properties as Node[]).find(
+            ({ key, computed }) =>
+              isNode(key) &&
+              ((!computed && key.name === 'pendingComponent') || key.value === 'pendingComponent'),
+          )
+          exported = skeleton !== undefined && usesExported(skeleton, found.programPath)
+        },
+      },
+    ],
   })
+  // 骨架要独占一组：与页面组件同组时，网速慢就得等整页下载完才看得到它
+  const alone = /\?tsr-split=pendingComponent['"]/.test(output?.code ?? '')
+  return skeleton !== undefined && (exported || !alone)
+}
+
+/** 拆包器生成的骨架分包：它回头从路由文件引入的内容（Route 除外）都留在路由表里 */
+function importedBack(code: string): string[] {
+  const chunk = splitter.compileCodeSplitVirtualRoute({
+    code,
+    filename: 'route.tsx?tsr-split=pendingComponent',
+    splitTargets: ['pendingComponent'],
+  }).code
+  return [...walk(parseSync('chunk.tsx', chunk).program)]
+    .filter(
+      ({ type, source }) =>
+        type === 'ImportDeclaration' && isNode(source) && source.value === 'route.tsx',
+    )
+    .flatMap(({ specifiers }) =>
+      (specifiers as Node[]).map(({ local }) => String((local as Node).name)),
+    )
+    .filter((name) => name !== 'Route')
 }
 
 /** `.lazy` 整个文件已经单独分包；测试与类型声明不是路由 */
@@ -192,6 +229,37 @@ describe('路由的加载骨架不进每页都下载的路由表', () => {
     expect(
       skeletonNotAlone('export const Route = createRootRoute({ pendingComponent: Skeleton })'),
     ).toBe(true)
+  })
+
+  it('只认骨架真正引用到的导出：同名的标签属性、参数和局部变量不算，结果与拆包器的分包一致', () => {
+    const split = (skeleton: string) => `export const Route = createFileRoute('/x')({
+      codeSplitGroupings: [['component'], ['pendingComponent']],
+      component: Page,
+      pendingComponent: ${skeleton},
+    })\n`
+    const title = "export const title = 'x'\n"
+    for (const [source, kept] of [
+      [`${title}${split('() => <Skeleton title="a" />')}`, []],
+      [`${title}${split('({ title }) => <p>{title}</p>')}`, []],
+      [`${title}${split("() => { const title = 'a'; return <p>{title}</p> }")}`, []],
+      [`${title}${split('() => <p title={title} />')}`, ['title']],
+      [`${title}const Skeleton = () => <p>{title}</p>\n${split('Skeleton')}`, ['title']],
+    ] as const) {
+      expect(importedBack(source), source).toEqual(kept)
+      expect(skeletonNotAlone(source), source).toBe(kept.length > 0)
+    }
+  })
+
+  it('选项存进变量时按路由调用的位置取，前面函数里的同名变量不算', () => {
+    const groups = "codeSplitGroupings: [['component'], ['pendingComponent']]"
+    const route = (inner: string, outer: string) => `
+      function preview() { const options = { ${inner} }; return options }
+      const options = { ${outer} }
+      export const Route = createFileRoute('/x')(options)`
+    const skeleton = 'component: Page, pendingComponent: Skeleton'
+    expect(skeletonNotAlone(route('component: Page', skeleton))).toBe(true)
+    expect(skeletonNotAlone(route(skeleton, 'component: Page'))).toBe(false)
+    expect(skeletonNotAlone(route(skeleton, `${groups}, ${skeleton}`))).toBe(false)
   })
 
   it('.ts 与 .tsx 路由都查，.lazy 与测试不查', () => {

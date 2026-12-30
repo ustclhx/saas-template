@@ -40,11 +40,14 @@ export function catalogOf(kind: Kind) {
   }
 }
 
-/** 本项目的示例目录凑得出的套餐类型：只卖积分包的项目只有 `packs` */
-export const availableKinds = () =>
-  PRICING_KINDS.filter((kind) =>
-    types[kind].every((type) => examplePricingCatalog().plans.some((plan) => plan.type === type)),
+/** 本项目的示例目录凑得出的套餐类型：只算有价格的套餐，免费档不算在卖订阅。只卖积分包的项目只有 `packs` */
+export function availableKinds() {
+  const { plans, prices } = examplePricingCatalog()
+  const sold = plans.filter((plan) => prices.some((price) => price.planId === plan.id))
+  return PRICING_KINDS.filter((kind) =>
+    types[kind].every((type) => sold.some((plan) => plan.type === type)),
   )
+}
 
 /** 固定的有订阅目录：与项目自己卖什么无关 */
 export const SUBSCRIPTION_CATALOG = {

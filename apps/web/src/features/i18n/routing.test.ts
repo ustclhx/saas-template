@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { NOT_FOUND_PATH } from '../admin/gate.ts'
+import { APP_AREA_PREFIXES, isAppAreaPath } from './app-area.ts'
 import { gateLocaleRequest } from './gate.ts'
+import { localePrefix } from './locale-url.ts'
 import { localeRewrite } from './routing.ts'
 import { otherLocale as other } from './test-locales.ts'
 
@@ -52,9 +54,11 @@ describe('语言路由（默认语言与其他配置语言）', () => {
   })
 
   it('应用区不加语言前缀：带前缀访问改写到 404，链接也不加前缀', () => {
-    for (const path of ['/zh/app', '/zh/app/acme', '/zh/account', '/zh/admin', '/zh/api/health']) {
-      expect(gated(path)).toBe(NOT_FOUND_PATH)
-    }
+    // 保留规范写法的语言前缀，404 页面用地址里的语言
+    for (const path of ['/app', '/app/acme', '/account', '/admin', '/api/health'])
+      expect(gated(`/${localePrefix(otherLocale)}${path}`)).toBe(
+        enabled ? `/${localePrefix(otherLocale)}${NOT_FOUND_PATH}` : NOT_FOUND_PATH,
+      )
     expect(gated('/en/admin')).toBe(NOT_FOUND_PATH)
     // 前缀忽略大小写，直接 404，不先经过大小写 301
     expect(gated('/ZH/app')).toBe(NOT_FOUND_PATH)
@@ -64,5 +68,17 @@ describe('语言路由（默认语言与其他配置语言）', () => {
     overwriteGetLocale(() => otherLocale)
     expect(output('/app/acme')).toBe('/app/acme')
     expect(output('/api/health')).toBe('/api/health')
+  })
+
+  it('带前缀的应用区地址：浏览器里的路由器也不去掉前缀，不会渲染出应用区页面，地址也不改', () => {
+    for (const locale of templateConfig.i18n.locales)
+      for (const area of APP_AREA_PREFIXES)
+        for (const path of [`/${locale}${area}`, `/${locale}${area}/nested`]) {
+          expect(isAppAreaPath(input(path)), path).toBe(false)
+          for (const current of [baseLocale, otherLocale] as const) {
+            overwriteGetLocale(() => current)
+            expect(output(path), path).toBe(path)
+          }
+        }
   })
 })

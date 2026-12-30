@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
+import { hydrated, message } from './fixtures.ts'
 import {
   defaultLocale,
   disabledLocales,
@@ -130,4 +131,42 @@ test('应用区不加语言前缀：带前缀访问返回 404', async ({ request
     }
   }
   expect((await request.get('/api/health')).status()).toBe(200)
+})
+
+test('带前缀打开应用区：页面显示找不到，不换成账户页等应用区内容', async ({ browser, baseURL }) => {
+  test.setTimeout(120_000)
+  for (const cookie of [undefined, ...locales]) {
+    const context = await browser.newContext(baseURL ? { baseURL } : {})
+    if (cookie)
+      await context.addCookies([
+        { name: 'PARAGLIDE_LOCALE', value: cookie, url: baseURL ?? 'http://localhost' },
+      ])
+    const page = await context.newPage()
+    const problems: string[] = []
+    page.on('pageerror', (error) => problems.push(error.message))
+    page.on('console', (entry) => {
+      if (entry.type() === 'error' && /hydrat|did not match|didn't match/i.test(entry.text()))
+        problems.push(entry.text())
+    })
+    for (const locale of locales)
+      for (const area of ['/app', '/account', '/admin']) {
+        const path = `/${localePrefix(locale)}${area}`
+        const response = await page.goto(path)
+        expect(response?.status(), path).toBe(404)
+        await hydrated(page)
+        await expect(page.getByRole('heading', { level: 1 }), path).toHaveText(
+          message('marketing_not_found_title', i18nEnabled ? locale : defaultLocale),
+        )
+        await expect(page).toHaveURL((url) => url.pathname === path)
+      }
+    // 前缀大小写不同时同样不进应用区
+    const upper = `/${(otherLocales[0] ?? defaultLocale).toUpperCase()}/account`
+    expect((await page.goto(upper))?.status(), upper).toBe(404)
+    await hydrated(page)
+    await expect(page.getByRole('heading', { level: 1 }), upper).toHaveText(
+      message('marketing_not_found_title', defaultLocale),
+    )
+    expect(problems, `cookie ${cookie}`).toEqual([])
+    await context.close()
+  }
 })

@@ -160,10 +160,15 @@ for (const locale of enabledLocales) {
     })
     for (const path of ['/login', '/register', '/forgot-password']) {
       const address = localePath(locale, path)
+      // 登录页只在开放密码注册时有注册链接（routes/(auth)/login.tsx），没有时从站名回首页离开
+      const exit =
+        path === '/login' && !auth.emailPassword
+          ? `a[href="${localePath(locale, '/')}"]`
+          : 'a[href$="/login"], a[href$="/register"]'
       await page.goto(`${address}?redirect=query-marker#hash-marker`)
       await hydrated(page)
       // 打开时不发这条请求；离开再返回，由路由在站内重新读取
-      await page.locator('a[href$="/login"], a[href$="/register"]').first().click()
+      await page.locator(exit).first().click()
       await page.waitForURL((url) => url.pathname !== address)
       requests.length = 0
       await page.goBack()

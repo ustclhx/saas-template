@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Browser, expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
@@ -174,13 +174,16 @@ test('站内进入时读取失败：读屏能听到失败提示，键盘重试�
   let online = false
   await page.clock.install()
   await routePricing(page, () => (online ? catalogOf(kind) : undefined))
-  await page.goto(localePath(locale, '/blog'))
+  await page.goto(localePath(locale, '/'))
   await hydrated(page)
-  await page.evaluate(() => Object.assign(window, { sameDocument: true }))
-  await page
-    .locator(`a[href="${localePath(locale, '/pricing')}"]:visible`)
-    .first()
-    .click()
+  // 页头的定价链接在有的项目里是普通链接、点击即整页打开，博客也可能关闭；站内进入由路由切换地址，不依赖项目的链接写法
+  await page.evaluate(
+    (path) => {
+      Object.assign(window, { sameDocument: true })
+      window.history.pushState({}, '', path)
+    },
+    localePath(locale, '/pricing'),
+  )
   const status = page.locator('[data-pricing-state] > [role="status"]')
   await expect(status).toHaveText(message('pricing_page_loading', locale))
   // 状态区从加载到失败是同一个元素，只换文字，读屏才会播报
@@ -204,5 +207,23 @@ test('站内进入时读取失败：读屏能听到失败提示，键盘重试�
   await expect(page.locator('[data-pricing-state]')).toBeFocused()
   await expect(page.getByText('$').first()).toBeVisible()
   // 全程没有整页刷新，走的确实是站内跳转
+  expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
+})
+
+// 只在页头用路由 Link 写定价链接时运行（模板的写法）；换成普通链接的项目点击即整页打开，不适用
+const HEADER = new URL('../src/features/marketing/site-header.tsx', import.meta.url)
+const routerLink =
+  existsSync(HEADER) && /<Link\s[^>]*to="\/pricing"/.test(readFileSync(HEADER, 'utf8'))
+
+test('点页头的定价链接是站内打开，不整页刷新', async ({ page }) => {
+  test.skip(!routerLink, '本项目页头的定价链接不是路由链接')
+  const [locale = ''] = enabledLocales
+  const path = localePath(locale, '/pricing')
+  await page.goto(localePath(locale, '/'))
+  await hydrated(page)
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }))
+  await page.locator(`header a[href="${path}"]:visible`).first().click()
+  await expect(page).toHaveURL((url) => url.pathname === path)
+  await expect(page.locator('[data-pricing-state]')).toBeVisible()
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
 })
