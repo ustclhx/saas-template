@@ -225,6 +225,7 @@ function LoginPage() {
         <PasswordSignIn
           siteKey={options.turnstileSiteKey}
           start={passwordStart}
+          invitation={invitation}
           onTwoFactor={setSecondStepFor}
         />
       ) : null}
@@ -260,10 +261,12 @@ interface PasswordStart {
 function PasswordSignIn({
   siteKey,
   start,
+  invitation,
   onTwoFactor,
 }: {
   siteKey: string | null
   start: PasswordStart
+  invitation: { redirect?: string }
   onTwoFactor: (email: string) => void
 }) {
   const turnstile = useTurnstile(siteKey, 'sign-in')
@@ -315,6 +318,7 @@ function PasswordSignIn({
         <div className="-mt-2 flex justify-end">
           <Link
             to="/forgot-password"
+            search={invitation}
             className="pointer-coarse:relative text-muted-foreground text-body underline-offset-4 hover:text-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:min-h-11"
           >
             {COPY.forgotPassword}

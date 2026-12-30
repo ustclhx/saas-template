@@ -11,6 +11,7 @@ import {
   login,
   loginOtp,
   message,
+  register,
   seedWorkspaceSeats,
   simulateClientIp,
   verifyInvitation,
@@ -272,8 +273,8 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   await expect(page.getByText('Browser Team', { exact: true })).toHaveCount(0)
 })
 
-/** 直接写库造一份待接受的团队邀请，收件人还没注册；页面上建团队、发邀请由上面的用例覆盖 */
-async function inviteUnregistered(email: string) {
+/** 直接写库造一份待接受的团队邀请；页面上建团队、发邀请由上面的用例覆盖 */
+async function insertInvitation(email: string) {
   const sql = fixtureDb()
   const [inviter, team, id] = [randomUUID(), randomUUID(), randomUUID()]
   const slug = `invited-${team.slice(0, 8)}`
@@ -287,6 +288,19 @@ async function inviteUnregistered(email: string) {
   }
   await seedWorkspaceSeats(slug)
   return { slug, id }
+}
+
+/** 注册一个邮箱已验证的账号（此时已登录），再给它一份待接受的邀请 */
+async function invitedAccount(page: Page) {
+  const email = `invited-${randomUUID()}@example.com`
+  await register(page, email)
+  const sql = fixtureDb()
+  try {
+    await sql`update "user" set email_verified = true where email = ${email}`
+  } finally {
+    await sql.end()
+  }
+  return { email, invitation: await insertInvitation(email) }
 }
 
 const relativeUrl = (page: Page) => page.url().slice(new URL(page.url()).origin.length)
@@ -321,7 +335,7 @@ for (const locale of enabledLocales) {
     await simulateClientIp(page)
     await stubTurnstile(page)
     const email = `invited-${randomUUID()}@example.com`
-    const invitation = await inviteUnregistered(email)
+    const invitation = await insertInvitation(email)
     await openInvitation(page, invitation.id)
     await page.getByRole('link', { name: text('auth_sign_up'), exact: true }).click()
     const form = page.getByRole('form', { name: text('auth_create_an_account') })
@@ -352,7 +366,7 @@ for (const locale of enabledLocales) {
     await simulateClientIp(page)
     await stubTurnstile(page)
     const email = `invited-${randomUUID()}@example.com`
-    const invitation = await inviteUnregistered(email)
+    const invitation = await insertInvitation(email)
     await openInvitation(page, invitation.id)
     if (templateConfig.auth.emailPassword)
       await page.getByRole('button', { name: text('auth_sign_in_with_email_code') }).click()
@@ -371,7 +385,7 @@ for (const locale of enabledLocales) {
     await simulateClientIp(page)
     await stubTurnstile(page)
     const email = `invited-${randomUUID()}@example.com`
-    const invitation = await inviteUnregistered(email)
+    const invitation = await insertInvitation(email)
     await openInvitation(page, invitation.id)
     if (templateConfig.auth.emailPassword || templateConfig.auth.emailOtp)
       await page.getByRole('button', { name: text('auth_sign_in_with_magic_link') }).click()
@@ -381,4 +395,94 @@ for (const locale of enabledLocales) {
     await page.goto(await emailLink(email, 'magic-link'))
     await accept(page, invitation)
   })
+
+  test(`从邀请去找回密码，重置后登录回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailPassword, 'auth.emailPassword 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const { invitation, email } = await invitedAccount(page)
+    await page.context().clearCookies()
+    await openInvitation(page, invitation.id)
+    const kept = `redirect=${encodeURIComponent(invitationPage(invitation.id))}`
+    const forgot = localePath(locale, `/forgot-password?${kept}`)
+    await page.getByRole('link', { name: text('auth_forgot_password_link'), exact: true }).click()
+    await expect.poll(() => relativeUrl(page)).toBe(forgot)
+    // 地址先变、页面后换：在找回密码的表单里填，免得填进还没换掉的登录页
+    const request = page.getByRole('form', { name: text('auth_reset_your_password') })
+    await request.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await request.getByRole('button', { name: text('auth_send_reset_link') }).click()
+    await expect(page.getByRole('status')).toBeVisible()
+    const link = await emailLink(email, 'reset-password')
+
+    // 链接失效：重新申请仍带着邀请
+    await page.goto(link.replace(/reset-password\/[^?]+/, 'reset-password/invalid'))
+    await expect
+      .poll(() => relativeUrl(page))
+      .toBe(localePath(locale, `/reset-password?${kept}&error=INVALID_TOKEN`))
+    await page.getByRole('link', { name: text('auth_request_a_new_link'), exact: true }).click()
+    await expect.poll(() => relativeUrl(page)).toBe(forgot)
+
+    await page.goto(link)
+    await hydrated(page)
+    for (const key of ['auth_new_password', 'auth_confirm_new_password'])
+      await page.getByLabel(text(key), { exact: true }).fill('another-horse-battery')
+    await page.getByRole('button', { name: text('auth_update_password') }).click()
+    await page.getByRole('link', { name: text('auth_sign_in'), exact: true }).click()
+    const form = page.getByRole('form', { name: text('auth_sign_in_with_password') })
+    await form.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await form.getByLabel(text('auth_password'), { exact: true }).fill('another-horse-battery')
+    await form.getByRole('button', { name: text('auth_sign_in'), exact: true }).click()
+    await accept(page, invitation)
+  })
+
+  for (const other of enabledLocales.filter((value) => value !== locale)) {
+    test(`带着邀请的各页切换语言：${locale} → ${other}`, async ({ page }) => {
+      test.setTimeout(120_000)
+      await simulateClientIp(page)
+      await stubTurnstile(page)
+      const { invitation } = await invitedAccount(page)
+      const requests: string[] = []
+      page.on('request', (request) => requests.push(request.url()))
+      const invited = (language: string) =>
+        `redirect=${encodeURIComponent(localePath(language, `/accept-invitation?id=${invitation.id}`))}`
+      const results: Record<string, string> = {}
+      const expected: Record<string, string> = {}
+      for (const [path, from, to] of [
+        ['/accept-invitation', `id=${invitation.id}`, `id=${invitation.id}`],
+        ['/login', invited(locale), invited(other)],
+        [
+          '/login',
+          `${invited(locale)}&error=TOKEN_EXPIRED`,
+          `${invited(other)}&error=TOKEN_EXPIRED`,
+        ],
+        ['/register', invited(locale), invited(other)],
+        ['/forgot-password', invited(locale), invited(other)],
+        ['/verify-email', invited(locale), invited(other)],
+        // 不带错误码的话，验证失败会变成验证成功
+        ['/verify-email', 'error=TOKEN_EXPIRED', 'error=TOKEN_EXPIRED'],
+        // 重置令牌不随切换语言再发一次
+        ['/reset-password', `${invited(locale)}&token=SECRET-TOKEN`, invited(other)],
+      ] as const) {
+        await page.goto(localePath(locale, `${path}?${from}`))
+        await hydrated(page)
+        requests.length = 0
+        await page.getByRole('button', { name: text('i18n_language'), exact: true }).click()
+        await page
+          .getByRole('menuitem')
+          .and(page.locator(`[hreflang="${other}"]`))
+          .click()
+        await expect(page.locator('html')).toHaveAttribute('lang', other)
+        await hydrated(page)
+        results[`${path}?${from}`] = relativeUrl(page)
+        expected[`${path}?${from}`] = localePath(other, `${path}?${to}`)
+        expect(requests.filter((url) => url.includes('SECRET-TOKEN'))).toEqual([])
+        if (path === '/accept-invitation') {
+          await expect.soft(page.getByText('Invited Team', { exact: false })).toBeVisible()
+          await page.context().clearCookies()
+        }
+      }
+      expect(results).toEqual(expected)
+    })
+  }
 }

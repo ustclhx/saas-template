@@ -42,7 +42,7 @@ export const Route = createFileRoute('/(auth)/verify-email')({
   validateSearch: (search: Record<string, unknown>) =>
     compactSearch({
       error: optionalString(search.error),
-      // 从邀请来注册的人（session-end.ts 的 verifyEmailURL）
+      // 从邀请来注册的人（session-end.ts 的 mailReturnURL）
       redirect: optionalString(search.redirect),
     }),
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),

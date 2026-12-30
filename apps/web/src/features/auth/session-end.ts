@@ -23,13 +23,16 @@ export function signInErrorURL(): string {
   return `${destination === null ? loginHref(locale) : loginReturnHref(locale, destination)}${hash}`
 }
 
-/** 注册后验证邮件中的回跳地址（结果页）：与注册页同一种语言，从邀请来注册的带上邀请，验证后从结果页接着接受 */
-export function verifyEmailURL(): string {
+/**
+ * 验证邮箱、重置密码邮件里的回跳地址（结果页）：与本页同一种语言，从邀请来的带上邀请，办完后接着接受。
+ * 只带合格的邀请（invitationDestination），其他登录后去处不进邮件。
+ */
+export function mailReturnURL(path: '/verify-email' | '/reset-password'): string {
   const invitation = invitationDestination(
     new URLSearchParams(window.location.search).get('redirect'),
   )
   const query = invitation ? `?redirect=${encodeURIComponent(invitation)}` : ''
-  return loginHref(getLocale(), `/verify-email${query}`)
+  return loginHref(getLocale(), `${path}${query}`)
 }
 
 /** 会话失效时按本页语言整页转到登录页（登录后回到本页同一节），返回跳转前显示的提示 */

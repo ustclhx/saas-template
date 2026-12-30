@@ -74,24 +74,27 @@ describe('认证流程的去处保留语言与目标', () => {
   /** 魔法链接的失败去处会写进邮件，只能带语言 */
   const inMagicLink = (source: string, index: number) =>
     source.startsWith('signIn.magicLink(', source.lastIndexOf('signIn.', index))
-  /** 失败去处写死，或成功去处、找回密码的去处写死成按地址区分语言的页面（/app、/account 的语言看 Cookie，可以写死） */
+  /** 验证、重置邮件的回跳没带上邀请，失败去处写死，或成功去处、找回密码的去处写死成按地址区分语言的页面（/app、/account 的语言看 Cookie，可以写死） */
   const lostDestinations = (file: string, source: string) =>
     [...source.matchAll(/\b(errorCallbackURL|callbackURL|redirectTo):\s*([^,\n]+)/g)]
-      .filter(({ 1: field, 2: value = '', index }) =>
+      .filter(({ 1: field = '', 2: value = '', index }) =>
         field === 'errorCallbackURL'
           ? value !== (inMagicLink(source, index) ? 'loginHref(getLocale())' : 'signInErrorURL()')
-          : /^['"`]/.test(value) && !LANGUAGE_FREE.test(value.slice(1, -1)),
+          : (/^['"`]/.test(value) && !LANGUAGE_FREE.test(value.slice(1, -1))) ||
+            /^loginHref\(getLocale\(\), '\/(?:verify-email|reset-password)/.test(
+              source.slice(index + field.length + 2),
+            ),
       )
       .map(([text]) => `${file}：${text}`)
 
   it('没有写死的失败去处，公开页面的去处带语言', () => {
     expect(
       sources.flatMap(({ file, source }) => lostDestinations(file, source)),
-      '第三方登录的失败去处用 signInErrorURL()，魔法链接用 loginHref(getLocale())；公开页面用 loginHref(getLocale(), 路径)（features/auth/login-href.ts，signInErrorURL 在 session-end.ts）',
+      '第三方登录的失败去处用 signInErrorURL()，魔法链接用 loginHref(getLocale())；验证、重置邮件的回跳用 mailReturnURL(路径)，其他公开页面用 loginHref(getLocale(), 路径)（features/auth/login-href.ts，signInErrorURL、mailReturnURL 在 session-end.ts）',
     ).toEqual([])
     const bad =
-      "errorCallbackURL: '/login',\ncallbackURL: '/verify-email',\ncallbackURL: '/account',\nredirectTo: '/reset-password',\nredirectTo: loginHref(getLocale(), '/reset-password'),"
-    expect(lostDestinations('x', bad)).toHaveLength(3)
+      "errorCallbackURL: '/login',\ncallbackURL: '/verify-email',\ncallbackURL: '/account',\nredirectTo: '/reset-password',\nredirectTo: loginHref(getLocale(), '/reset-password'),\nredirectTo: mailReturnURL('/reset-password'),"
+    expect(lostDestinations('x', bad)).toHaveLength(4)
     const call = (method: string, url: string) =>
       lostDestinations('x', `signIn.${method}({\n  errorCallbackURL: ${url},\n})`)
     expect(call('magicLink', 'loginHref(getLocale())')).toEqual([])

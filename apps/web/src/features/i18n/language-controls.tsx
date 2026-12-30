@@ -22,7 +22,7 @@ export function languageName(locale: string): string {
  * 语言切换器（multilingual-seo 4.3，设计稿 multilingual-seo/Switcher 方案 A）：链接菜单，每项是普通
  * `<a href hreflang>`，只列本页 hreflang 中真实存在的语言版本；应用区列出全部语言，选择后写 Cookie 并保存到账号。
  * 默认固定在左下角（仅 md 及以上；手机端改由页脚设置行 SiteSettings 渲染）；
- * `placement="inline"` 用于后台侧栏等自带位置的容器，`bare` 用于设置行与工作台侧栏。
+ * `placement="bare"` 用于设置行、工作台侧栏和认证页等自带位置的容器，底色与内边距由 `className` 补。
  * 外层带 data-link-zone="nav"：语言切换属于导航层，链接图检查不把它计为正文链接。
  *
  * 点击某一项：
@@ -32,8 +32,13 @@ export function languageName(locale: string): string {
  */
 export function LanguageControls({
   placement = 'floating',
+  className = '',
+  query = () => '',
 }: {
-  placement?: 'floating' | 'inline' | 'bare'
+  placement?: 'floating' | 'bare'
+  className?: string
+  /** 该语言版本地址后面要带的查询串（含 `?`）；不传时只带路径 */
+  query?: (locale: Locale) => string
 } = {}) {
   const floating = placement === 'floating'
   const pathname = useLocation({ select: (location) => location.pathname })
@@ -46,7 +51,11 @@ export function LanguageControls({
   const pageLocale = usePageLocale(pathname)
   const appArea = isAppAreaPath(pathname)
   const items: LanguageMenuItem[] = languageOptions({ locale, pathname, alternates, appArea }).map(
-    (option) => ({ ...option, label: languageName(option.locale) }),
+    (option) => ({
+      ...option,
+      href: option.href + query(option.locale),
+      label: languageName(option.locale),
+    }),
   )
   useEffect(() => setReady(true), [])
 
@@ -105,9 +114,7 @@ export function LanguageControls({
         className={
           floating
             ? 'fixed bottom-4 left-4 z-(--z-sticky) rounded-md max-md:hidden bg-background px-3 py-2 text-body shadow-sm print:hidden'
-            : placement === 'bare'
-              ? 'inline-flex w-fit text-body'
-              : 'inline-flex w-fit rounded-md bg-background px-3 py-1.5 text-body shadow-xs'
+            : `inline-flex w-fit text-body ${className}`
         }
       >
         <LanguageMenu

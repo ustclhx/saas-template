@@ -25,8 +25,8 @@ export function useVisitorHints(
 }
 
 /**
- * 登录页与注册页互相跳转的链接要带的参数：地址里有合格的空间邀请时把它带到另一页，否则不带。
- * 其他登录后去处不带到注册页：新账号打不开别人空间里的页面，注册后照常去默认页。
+ * 登录、注册、忘记密码几页互相跳转的链接要带的参数：地址里有合格的空间邀请时把它带到另一页，否则不带。
+ * 其他登录后去处不带：新账号打不开别人空间里的页面，注册后照常去默认页。
  * 预渲染页同样等水合完成再读。
  */
 export function useInvitationSearch(
@@ -38,7 +38,7 @@ export function useInvitationSearch(
   return invitationSearch(redirect)
 }
 
-/** 每次都由服务端渲染的认证页（验证邮箱结果页）直接用这个 */
+/** 每次都由服务端渲染的认证页（验证邮箱结果页、重置密码页）直接用这个 */
 export function invitationSearch(redirect: string | undefined): { redirect?: string } {
   const invitation = invitationDestination(redirect)
   return invitation ? { redirect: invitation } : {}

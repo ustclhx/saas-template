@@ -25,6 +25,8 @@ it.each([...locales])('邮件里的失败去处只有登录页路径，失效后
     secret: 'test-secret-test-secret-test-secret-1',
     database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
     logger: { disabled: true },
+    // 登录库在测试环境默认不校验回跳地址，打开才与线上一致
+    advanced: { disableOriginCheck: false },
     plugins: [
       magicLink({
         sendMagicLink: ({ url }) => {
@@ -66,6 +68,8 @@ it.each([...locales])('找回密码邮件的链接回到同一语言的重置页
     secret: 'test-secret-test-secret-test-secret-1',
     database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
     logger: { disabled: true },
+    // 登录库在测试环境默认不校验回跳地址，打开才与线上一致
+    advanced: { disableOriginCheck: false },
     emailAndPassword: {
       enabled: true,
       sendResetPassword: async ({ url }) => {

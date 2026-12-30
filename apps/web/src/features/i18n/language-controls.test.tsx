@@ -211,8 +211,8 @@ describe.runIf(other !== undefined)('首页记住语言（ML-09）', () => {
 })
 
 describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）', () => {
-  async function open() {
-    render(<LanguageControls placement="bare" />)
+  async function open(query?: (locale: Locale) => string) {
+    render(<LanguageControls placement="bare" {...(query && { query })} />)
     const trigger = screen.getByRole('button', { name: m.i18n_language() })
     act(() => trigger.focus())
     fireEvent.keyDown(trigger, { key: 'Enter' })
@@ -272,6 +272,21 @@ describe.runIf(other !== undefined)('语言切换器（multilingual-seo 4.3）',
     expect(api.saveLanguagePreference).toHaveBeenCalledWith({ data: { locale: target } })
     expect(localStorage.getItem(HOME_LOCALE_KEY)).toBe(target)
     expect(assign).toHaveBeenCalledWith(`${prefix}/pricing`)
+  })
+
+  it('页面给出的查询串接在每种语言的地址后面，保存语言后的跳转也带着', async () => {
+    const assign = vi.fn()
+    vi.spyOn(window, 'location', 'get').mockReturnValue({
+      ...window.location,
+      assign,
+    } as unknown as Location)
+    markSignedIn()
+    const items = await open((locale) => `?for=${locale}`)
+    const link = items.find((item) => item.getAttribute('hreflang') === target) as HTMLElement
+    expect(link.getAttribute('href')).toBe(`${prefix}/pricing?for=${target}`)
+    fireEvent.click(link)
+    await settle()
+    expect(assign).toHaveBeenCalledWith(`${prefix}/pricing?for=${target}`)
   })
 
   it('应用区列出全部语言，选择后保存并停留在当前地址', async () => {

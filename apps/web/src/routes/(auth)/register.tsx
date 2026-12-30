@@ -10,7 +10,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
-import { verifyEmailURL } from '../../features/auth/session-end.ts'
+import { mailReturnURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
@@ -124,7 +124,7 @@ function RegisterForm({ siteKey }: { siteKey: string | null }) {
         authClient().signUp.email({
           ...value,
           name: value.name.trim(),
-          callbackURL: verifyEmailURL(),
+          callbackURL: mailReturnURL('/verify-email'),
           fetchOptions: { headers },
         }),
       )

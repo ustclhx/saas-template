@@ -29,7 +29,7 @@ import {
   isLoginRedirect,
   withCurrentPage,
 } from './login-href.ts'
-import { sessionEndMessage, signInErrorURL, verifyEmailURL } from './session-end.ts'
+import { mailReturnURL, sessionEndMessage, signInErrorURL } from './session-end.ts'
 import {
   AFTER_SIGN_IN_PATH,
   invitationDestination,
@@ -496,15 +496,16 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     // 验证邮件回到结果页，结果页的「继续」再回到邀请
     visit(localizeHref(`/register?redirect=${encodeURIComponent(page)}`, { locale }))
     expect(signInCallbackURL()).toBe(page)
-    const result = new URL(verifyEmailURL(), 'http://localhost')
+    const result = new URL(mailReturnURL('/verify-email'), 'http://localhost')
     expect(result.pathname).toBe(localizeHref('/verify-email', { locale }))
     expect([...result.searchParams]).toEqual([['redirect', page]])
   })
 
-  it('没有合格的邀请时，验证邮件的结果页不带参数', () => {
+  it('没有合格的邀请时，验证与重置邮件的回跳地址不带参数', () => {
     for (const target of ['/app/u-1', '/account', `https://evil.example${invitation}`]) {
       visit(`/register?redirect=${encodeURIComponent(target)}`)
-      expect(verifyEmailURL()).toBe(localizeHref('/verify-email', { locale: baseLocale }))
+      for (const path of ['/verify-email', '/reset-password'] as const)
+        expect(mailReturnURL(path)).toBe(localizeHref(path, { locale: baseLocale }))
     }
   })
 

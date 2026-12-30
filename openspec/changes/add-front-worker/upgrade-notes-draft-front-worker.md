@@ -237,16 +237,19 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
   - 找回密码的邮件链接回到提交时那种语言的页面。
   - 账户页各区块的底色、标题和间距统一。定价页在浏览器关掉 JavaScript 时的提示改成更清楚的说法。
 - 对你的影响：文案键 `account_password_nopassword` 和 `auth_your_password_has_been_updated_other_signed_in` 的意思变了，键名不变；新增 `account_password_set` 和 `account_twofactor_passwordonly`。重置密码让所有设备退出是原有行为，没有改。
-- 要你做什么：改过这两条旧文案或加过其他语言的，按新的意思重写，并补上两个新键的译文。自己渲染 `PasswordSection` 或 `TwoFactorSection` 的，补上 `passwordAvailable` 参数，值取自 `loadAccount`。项目自己调用 `requestPasswordReset` 的，`redirectTo` 写成 `loginHref(getLocale(), '/reset-password')`；写死公开页面地址的，单元测试会报出来。
+- 要你做什么：改过这两条旧文案或加过其他语言的，按新的意思重写，并补上两个新键的译文。自己渲染 `PasswordSection` 或 `TwoFactorSection` 的，补上 `passwordAvailable` 参数，值取自 `loadAccount`。项目自己调用 `requestPasswordReset` 的，`redirectTo` 写成 `mailReturnURL('/reset-password')`（`features/auth/session-end.ts`）；写死公开页面地址的，单元测试会报出来。
 
-### 从空间邀请来的新用户，注册后回到同一份邀请
+### 从空间邀请来的人，注册、找回密码、切换语言后都回到同一份邀请
 
-- 发生了什么：还没注册的人打开邀请、从登录页点「注册」，注册完进了自己的个人空间，要回去翻邮件重新打开邀请。中文邀请登录后变成默认语言。邀请邮件的链接一律打开默认语言的页面，和邮件正文的语言可能不同。
+- 发生了什么：还没注册的人打开邀请、从登录页点「注册」，注册完进了自己的个人空间，要回去翻邮件重新打开邀请。中文邀请登录后变成默认语言。邀请邮件的链接一律打开默认语言的页面，和邮件正文的语言可能不同。从登录页点「忘记密码」，重置完也找不回邀请。在邀请、登录、注册、找回密码、重置密码、验证邮箱这几页切换语言，邀请会丢；验证失败的页面切换后还会显示成验证成功。
 - 现在：
   - 密码注册、邮箱验证码、登录链接、第三方登录，以及先验证邮箱再登录，完成后都回到同一份邀请，并保持邀请链接的语言。
+  - 找回密码也一样：申请、邮件里的链接、重置成功或链接失效、回登录页，都带着这份邀请。
+  - 在这几页切换语言，邀请不丢，并换成新语言的邀请；验证失败、登录失败的提示也还在。
+  - 在重置密码页切换语言，重置链接不会带过去，页面显示链接已失效，可以重新申请，也可以后退回到原来那页继续。这样重置链接里的令牌不会再多进一次访问日志。
   - 邀请邮件的正文和页面用同一种语言：收件人账号的语言本站支持时用它；还没注册，或本站已经没有这种语言时，用默认语言。
-- 对你的影响：登录后能回到的地址多认一种，即带已启用语言前缀的邀请页，其他规则没变。项目自己改过登录、注册、验证邮箱、接受邀请这几页的，同步时可能要合并。
-- 要你做什么：自己调用 `invitationUrl` 或 `toTemplate`（`apps/web/src/server/auth-email.ts`）的，补上最后一个语言参数；其他项目不用做什么。
+- 对你的影响：登录后能回到的地址多认一种，即带已启用语言前缀的邀请页，其他规则没变。项目自己改过登录、注册、找回密码、重置密码、验证邮箱、接受邀请这几页，或改过 `AuthLayout`、`LanguageControls` 的，同步时可能要合并。
+- 要你做什么：自己调用 `invitationUrl` 或 `toTemplate`（`apps/web/src/server/auth-email.ts`）的，补上最后一个语言参数；自己写了注册或找回密码页的，验证和重置邮件的回跳地址改用 `mailReturnURL`。自己的页面用了 `<LanguageControls placement="inline" />` 的，改成 `placement="bare"`，底色和内边距用 `className` 补（写法见 `auth-layout.tsx`），类型检查会报出来。其他项目不用做什么。
 
 ### 没启用的统计代码不再下载给访客
 
