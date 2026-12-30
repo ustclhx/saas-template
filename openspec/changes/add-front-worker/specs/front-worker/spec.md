@@ -96,6 +96,13 @@ Cloudflare 部署 SHALL 以前置 Worker 作为唯一公开入口。前置 Worke
 - **WHEN** 闸门、静态查找、主 Worker 调用、钩子或其后台工作抛出的异常正文含令牌
 - **THEN** 日志只有说明停在哪一步的事件名与错误类型，不含该令牌
 
+### Requirement: 项目钩子的公开配置
+模板 SHALL 提供项目自有的 `apps/web/src/front/config.project.ts`：打包前置时以主 Worker 在所选环境的公开变量与模板配置为参数运行一次，返回值写进前置产物，并传给闸门与最终响应两个钩子。该文件引用的代码 MUST NOT 进入前置产物；密钥 MUST NOT 经它传入，照旧登记为前置的 secret。
+
+#### Scenario: 钩子需要站点标识与语言清单
+- **WHEN** 项目在 `config.project.ts` 里从变量与模板配置取出站点标识、语言清单并返回
+- **THEN** 两个钩子从参数得到这些值，前置产物不含配置包，也不需要在前置的部署配置里重复登记
+
 ### Requirement: 前置 Worker 大小与启动上限
 合并前检查 SHALL 对前置 Worker 的生产构建产物检查 gzip 体积与本机启动耗时，模板上限为 20 KiB 与 50 ms；超出时 MUST 失败并列出最大的来源。项目 SHALL 能在预算文件中调整自己的上限。
 

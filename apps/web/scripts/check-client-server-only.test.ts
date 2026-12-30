@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { BUNDLER_RUNTIME_MODULE, bundlerRuntimeMap } from './bundler-runtime-map.ts'
 import {
   findServerOnlyModules,
   isForwardOnly,
@@ -75,6 +76,47 @@ describe('客户端包不得打包服务端依赖', () => {
       { file: join('assets', 'code-2.js'), reason: 'missing-sourcemap' },
       { file: join('assets', 'empty-5.js'), reason: 'invalid-sourcemap' },
       { file: join('assets', 'null-6.js'), reason: 'invalid-sourcemap' },
+    ])
+  })
+
+  it('打包器的运行时凭构建补上的 sourcemap 通过；同名同体积的业务代码、映射损坏的都报出', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'client-server-only-'))
+    const runtime = 'var e=Object.create,t=(n,r)=>()=>(r||n((r={exports:{}}).exports,r),r.exports);'
+    const name = 'assets/rolldown-runtime-hePW80VL.js'
+    const emitted: { fileName?: string; source?: unknown }[] = []
+    const chunk = (fileName: string, moduleIds: string[]) => ({
+      type: 'chunk',
+      fileName,
+      moduleIds,
+      map: null,
+      code: `${runtime}export{t};`,
+    })
+    const { generateBundle } = bundlerRuntimeMap()
+    if (typeof generateBundle !== 'function') throw new Error('插件写法变了')
+    const mixed = 'assets/rolldown-runtime-mixed.js'
+    await generateBundle.call(
+      { emitFile: (file: (typeof emitted)[number]) => emitted.push(file) } as never,
+      {} as never,
+      {
+        [name]: chunk(name, [BUNDLER_RUNTIME_MODULE]),
+        [mixed]: chunk(mixed, [BUNDLER_RUNTIME_MODULE, '/src/a.ts']),
+        'assets/rolldown-runtime-other.js': chunk('assets/rolldown-runtime-other.js', [
+          '/src/a.ts',
+        ]),
+      } as never,
+      false,
+    )
+    expect(emitted.map(({ fileName }) => fileName)).toEqual([`${name}.map`])
+
+    script(name, `${runtime}export{t};`, String(emitted[0]?.source))
+    script(mixed, `${runtime}export{t};`)
+    const business = 'const b=Buffer.allocUnsafe(1);export{b};'
+    script('assets/rolldown-runtime-business.js', business.padEnd(runtime.length + 10, ' '))
+    script('assets/rolldown-runtime-broken.js', `${runtime}export{t};`, '{not json')
+    expect(findServerOnlyModules(dir)).toEqual([
+      { file: join('assets', 'rolldown-runtime-broken.js'), reason: 'invalid-sourcemap' },
+      { file: join('assets', 'rolldown-runtime-business.js'), reason: 'missing-sourcemap' },
+      { file: join('assets', 'rolldown-runtime-mixed.js'), reason: 'missing-sourcemap' },
     ])
   })
 

@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readLocalEnv } from '@saas/db/worktree-env'
 import { isMain } from '../../../scripts/lib/is-main.mjs'
@@ -29,6 +29,8 @@ const OUTPUT = join(WEB_ROOT, webOutput('cloudflare'))
 const WORKER = join(WEB_ROOT, 'scripts/local-worker.mjs')
 const START_TIMEOUT_MS = 60_000
 const STOP_TIMEOUT_MS = 10_000
+/** local-worker.mjs 端口被占时的固定说法 */
+const PORT_TAKEN = '已被别的程序占用'
 export const HYPERDRIVE = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_'
 
 export type Config = Record<string, unknown> & { vars?: Record<string, string> }
@@ -86,6 +88,16 @@ export function trackGroup(child: ChildProcess): number {
   return pid
 }
 
+/** 带固定原因的错误：说明文字里有运行日志，不能照抄的检查（test/front/error-exit.mjs）只输出 `reason` */
+class LocalSiteError extends Error {
+  readonly reason: string
+  constructor(reason: string, message: string) {
+    super(message)
+    this.name = 'LocalSiteError'
+    this.reason = reason
+  }
+}
+
 /** 结束自己启动的进程组并等它全部退出；超时报错，不一直等下去 */
 export async function stopGroup(pid: number): Promise<void> {
   // 数据都是临时的，不需要等它收尾
@@ -93,7 +105,10 @@ export async function stopGroup(pid: number): Promise<void> {
   const deadline = Date.now() + STOP_TIMEOUT_MS
   while (signalGroup(pid, 0)) {
     if (Date.now() > deadline)
-      throw new Error(`进程组 ${pid} 在 ${STOP_TIMEOUT_MS / 1000} 秒内没有退出`)
+      throw new LocalSiteError(
+        '进程没有按时退出',
+        `进程组 ${pid} 在 ${STOP_TIMEOUT_MS / 1000} 秒内没有退出`,
+      )
     await new Promise((done) => setTimeout(done, 20))
   }
   groups.delete(pid)
@@ -177,8 +192,14 @@ export async function startWorker(options: {
       // 还不能应答
     }
   }
+  const { exitCode } = child
   await stop()
-  throw new Error(
+  const failed =
+    exitCode === null
+      ? `超过 ${START_TIMEOUT_MS / 1000} 秒没有就绪`
+      : `启动时退出，退出码 ${exitCode}`
+  throw new LocalSiteError(
+    `${basename(dirname(options.config))} ${failed}${log.includes(PORT_TAKEN) ? '，端口被占用' : ''}`,
     `本机 Worker 没有就绪（端口 ${options.port}，${listening ? `${options.ready} 没有正常应答` : '没能监听'}）：\n${log}`,
   )
 }

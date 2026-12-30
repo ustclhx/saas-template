@@ -7,6 +7,7 @@ vi.stubGlobal('__FRONT_SECURITY__', {
   clarity: false,
   privatePaths: ['/app', '/register', '/zh/register'],
 })
+vi.stubGlobal('__FRONT_PROJECT__', { site: 'own' })
 vi.stubGlobal('__APP_VERSION__', 'commit-sha')
 
 import {
@@ -14,6 +15,7 @@ import {
   FRONT_VERSION_HEADER,
   parseFrontVersion,
 } from '../server/front-version.ts'
+import type { FinalResponseContext, FrontEnv, ProjectFinalize, ProjectGate } from './contract.ts'
 import front from './index.ts'
 import { withResponseHeaders } from './response.ts'
 
@@ -44,6 +46,13 @@ function call(url: string, init?: RequestInit) {
     { waitUntil } as unknown as ExecutionContext,
   )
 }
+// 类型用例（pnpm typecheck）：项目保留的旧写法参数更少，仍要符合约定；index.ts 按约定调用由模板自带的两参数 project.ts 核对
+;((_request: Request, _env: FrontEnv) => undefined) satisfies ProjectGate<FrontEnv>
+;((
+  _request: Request,
+  response: Response,
+  _context: Pick<FinalResponseContext<FrontEnv>, 'env' | 'waitUntil'>,
+) => response) satisfies ProjectFinalize<FrontEnv>
 
 /** 转给主 Worker 的请求 */
 const sent = () => {
@@ -98,6 +107,9 @@ describe('静态页', () => {
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe(to)
     expect(project.gateProjectRequest).toHaveBeenCalledOnce()
+    // 两个钩子都拿得到构建时写入的公开配置
+    expect(project.gateProjectRequest.mock.lastCall?.[2]).toEqual({ site: 'own' })
+    expect(project.finalizeResponse.mock.lastCall?.[2]).toMatchObject({ config: { site: 'own' } })
   })
 
   it('私有路径的预渲染页与前置自己的出错响应带 noindex，其他页面不带；主 Worker 的响应由它自己加', async () => {

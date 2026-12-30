@@ -50,11 +50,16 @@ export const HYDRATION_PATTERNS = [
 ]
 
 /**
- * 水合闭包中不应出现的后台文案（admin-charts-console 5.4）：后台文案固定中英文、自带语言运行时，
- * 进了水合闭包会让所有公开页多下载约 2.6KB。按 sourcemap 的源文件判断（生成代码里没有稳定的文字特征）。
+ * 水合闭包中不应出现的源文件，按 sourcemap 判断（生成代码里没有稳定的文字特征）：
+ * - 后台文案（admin-charts-console 5.4）：固定中英文、自带语言运行时，会让所有公开页多下载约 2.6KB。
+ * - 登录客户端：Better Auth 的浏览器端约 16KB，只有登录、账户等页面用得到。
  */
 export const HYDRATION_SOURCES = [
   { marker: 'paraglide-admin', pattern: /(?:^|\/)paraglide-admin\// },
+  {
+    marker: '登录客户端',
+    pattern: /(?:^|\/)(?:better-auth\/dist\/client\/|features\/auth\/auth-client\.ts)/,
+  },
 ]
 
 function mapSources(clientDir, asset) {
@@ -350,10 +355,11 @@ if (isMain(import.meta.url)) {
   if (heavy.length > 0) {
     const report = budget === null ? console.warn : console.error
     report(
-      `首页包检查${budget === null ? '警告' : '失败'}：水合闭包（所有页面都会下载）中出现了后台列表代码或后台文案。` +
+      `首页包检查${budget === null ? '警告' : '失败'}：水合闭包（所有页面都会下载）中出现了后台列表代码、后台文案或登录客户端。` +
         '路由的 beforeLoad、loader、head 与 pendingComponent 不会按路由拆包：loader 里的重模块改用 import()，' +
         '骨架组件放在不导入列表页的单独文件；后台文案（paraglide-admin）在 beforeLoad 里经 import() 取，head 读 context，' +
-        '带文案的 pendingComponent 用 codeSplitGroupings 单独拆包',
+        '带文案的 pendingComponent 用 codeSplitGroupings 单独拆包；登录客户端（auth-client.ts）只在登录、账户等页面组件里引用，' +
+        '公开页与路由守卫要用的登录后去向取自 sign-in-destination.ts',
     )
     for (const { asset, marker } of heavy) report(`  - 客户端 ${asset} 含 ${marker}`)
     if (budget !== null) process.exitCode = 1

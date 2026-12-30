@@ -89,6 +89,14 @@ it('上报前把 IndexNow 密钥文件地址换成模板，其他路径不变', 
     expect(event.request?.url).toBe('https://own.example/{key}.txt')
     expect(event.transaction).toBe('GET /{key}.txt')
   }
+  // 事务名带着查询串或片段时也要认出来，且不把它们带进上报
+  for (const rest of ['?a=1', '#top', '/?token=x#y']) {
+    const event = webBeforeSend({ type: undefined, transaction: `GET /${key}.txt${rest}` })
+    expect(event.transaction, rest).toBe('GET /{key}.txt')
+  }
+  expect(webBeforeSend({ type: undefined, transaction: 'GET /a/b?token=x' }).transaction).toBe(
+    'GET /a/b',
+  )
   for (const path of ['/robots.txt', '/api/ai/chat']) {
     expect(send(path).request?.url).toBe(`https://own.example${path}`)
     expect(send(path).transaction).toBe(`GET ${path}`)

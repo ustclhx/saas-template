@@ -1,5 +1,5 @@
 import { AppError } from '@saas/shared'
-import { signInDestination } from '@web/features/auth/auth-client.ts'
+import { signInDestination } from '@web/features/auth/sign-in-destination.ts'
 import { locales, localizeHref, overwriteGetLocale } from '@web/paraglide/runtime.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

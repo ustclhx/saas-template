@@ -22,9 +22,9 @@ import {
   NotificationsContext,
   type NotificationsState,
 } from '../notifications/store.tsx'
-import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './auth-client.ts'
 import { BANNED_ERROR, isLoginRedirect, withCurrentPage } from './login-href.ts'
 import { sessionEndMessage, signInErrorURL } from './session-end.ts'
+import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './sign-in-destination.ts'
 import { useMountedRef } from './use-mounted.ts'
 
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；

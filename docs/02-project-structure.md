@@ -86,7 +86,7 @@ saas-template/
 
 <!-- cloudflare-only:start -->
 **项目闸门与最终响应** `apps/web/src/front/project.ts`：前置 Worker（`src/front/index.ts`，Cloudflare 上唯一的公开入口）的两个钩子。
-`gateProjectRequest(request, env)` 在查找预渲染页之前调用，返回值：
+`gateProjectRequest(request, env, config)` 在查找预渲染页之前调用（用不到 `config` 可以不写），返回值：
 
 | 返回 | 行为 |
 |---|---|
@@ -98,8 +98,11 @@ saas-template/
 到无前缀、站点专属 favicon。钩子里自己读预渲染页时用 `server/cloudflare/assets.ts` 的 `staticAsset(request, env.ASSETS)`：
 `html_handling` 为 `none`，直接 `env.ASSETS.fetch('/about')` 找不到 `about.html`。
 
-`finalizeResponse(request, response, { env, waitUntil })` 在响应返回前调用，能读到最终状态码，用于爬虫上报与整站 noindex；
+`finalizeResponse(request, response, { env, config, waitUntil })` 在响应返回前调用，能读到最终状态码，用于爬虫上报与整站 noindex；
 改响应头用 `front/response.ts` 的 `withResponseHeaders`。登记为静态文件的路径（`server/static-files.ts`）存在时由静态层直接返回，不经过两个钩子。
+
+两个钩子的 `config` 是 `apps/web/src/front/config.project.ts` 的 `projectFrontConfig({ vars, config })` 在构建前置时返回的公开配置，默认空：
+前置的部署配置不写 `vars`，要用站点标识、语言清单等公开值时从这里取，来源是主 Worker 所选环境的公开变量与模板配置，不用在前置里另写一份。密钥仍按 `secrets.required` 录入。
 
 前置没有数据库、会话与主 Worker 的密钥，静态页不受主 Worker 配置错误影响（`public-site-availability`）。插件的 `worker.fetch` 在主 Worker 里，
 静态页命中时不会执行，不能承担这类规则。Node 自托管没有前置，也不经过这两个钩子。

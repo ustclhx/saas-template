@@ -4,6 +4,7 @@
 // 常见原因：*.functions.ts 等会进客户端的文件，模块顶层引用了服务端模块（处理函数以外的函数、typeof 服务端函数）。
 // 只按 sourcemap 判断（代码里的普通文字不算）；扫描客户端产物目录下全部 .js / .mjs（含子目录，不受营销预渲染开关影响）；
 // 缺少、无法解析或来源列表为空（含 null、空字符串）的 sourcemap，除纯 import/export 转发外一律报出，避免因缺映射漏判。
+// 打包器自带的运行时由构建按打包器报告的模块来源补上 sourcemap（bundler-runtime-map.ts），这里不按文件名或内容放行。
 // 用法：node scripts/check-client-server-only.mjs [客户端产物目录]；Cloudflare 构建（dist/client）与
 // 自托管构建（.output/public，在清理公开 sourcemap 之前）都会执行。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -75,14 +76,15 @@ export function findServerOnlyModules(clientDir) {
       }
       if (!/\.m?js$/.test(entry.name)) continue
       const file = relative(clientDir, path)
-      const forwardOnly = () => isForwardOnly(readFileSync(path, 'utf8'))
       if (!existsSync(`${path}.map`)) {
-        if (!forwardOnly()) violations.push({ file, reason: 'missing-sourcemap' })
+        if (!isForwardOnly(readFileSync(path, 'utf8')))
+          violations.push({ file, reason: 'missing-sourcemap' })
         continue
       }
       const map = readMap(`${path}.map`)
       if (!map) {
-        if (!forwardOnly()) violations.push({ file, reason: 'invalid-sourcemap' })
+        if (!isForwardOnly(readFileSync(path, 'utf8')))
+          violations.push({ file, reason: 'invalid-sourcemap' })
         continue
       }
       const found = new Set()
@@ -120,6 +122,16 @@ if (isMain(import.meta.url)) {
           : v.reason === 'invalid-sourcemap'
             ? `  - ${v.file}：sourcemap 无法解析或来源列表为空，无法核对打包来源`
             : `  - ${v.file}：含 ${v.package}（${v.source}）`,
+      )
+    if (
+      violations.some(
+        ({ file, reason }) => /rolldown-runtime/.test(file) && !/package/.test(reason),
+      )
+    )
+      console.error(
+        '  rolldown-runtime 是打包器自己的运行时，构建只在打包器报告文件里仅有这一个模块时补 sourcemap。' +
+          '升级 Vite／rolldown 后出现这一条：看构建时该文件的 moduleIds，只是运行时的模块编号换了，' +
+          '就更新 scripts/bundler-runtime-map.ts 的 BUNDLER_RUNTIME_MODULE；里面多了别的模块，先查清它为什么被并进来。',
       )
     process.exitCode = 1
   } else {

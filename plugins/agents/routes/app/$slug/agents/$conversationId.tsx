@@ -13,6 +13,8 @@ export const Route = createFileRoute('/app/$slug/agents/$conversationId')({
   head: ({ loaderData }) => ({
     meta: loaderData ? [{ title: loaderData.conversation.title || m.agents_untitled() }] : [],
   }),
+  // 骨架默认留在路由表里，每个页面都会下载；单独拆包（pending-component.scan.test.ts 检查）
+  codeSplitGroupings: [['component'], ['pendingComponent'], ['notFoundComponent']],
   component: AgentConversationPage,
   pendingComponent: AgentChatSkeleton,
   // 对话区头部即页面标题；输入区贴底，不显示浮动语言 / 主题控件（与文本对话页一致）

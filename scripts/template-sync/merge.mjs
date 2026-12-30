@@ -32,6 +32,7 @@ export const projectOwnedPaths = new Set([
   'packages/shared/src/token-params.project.ts',
   'apps/web/src/features/app-shell/nav.project.ts',
   'apps/web/src/front/project.ts',
+  'apps/web/src/front/config.project.ts',
   'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
   'apps/web/src/features/admin/step-up/step-up.project.ts',
   'apps/web/src/features/marketing/pricing-catalog.project.ts',

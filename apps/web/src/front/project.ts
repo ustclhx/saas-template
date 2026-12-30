@@ -2,7 +2,7 @@
 // 只引用轻量模块：这里的代码会让每个页面的冷启动变慢，大小与启动耗时有上限。
 import type { FinalResponseContext, FrontEnv, ProjectGateResult } from './contract.ts'
 
-/** 项目钩子需要的密钥在这里声明，例如 `FrontEnv & { CRAWLER_REPORT_KEY?: string }`。 */
+/** 项目钩子需要的密钥在这里声明，例如 `FrontEnv & { CRAWLER_REPORT_KEY?: string }`。站点标识、语言等公开配置写在 config.project.ts。 */
 export type ProjectFrontEnv = FrontEnv
 
 /**
@@ -11,6 +11,7 @@ export type ProjectFrontEnv = FrontEnv
  *   - Request：只用于查找静态文件的改写请求（例如把 /about 改为 /sites/b/about），未命中时转给主 Worker 的仍是原始请求；
  *   - undefined：不处理。
  * 静态目录（server/static-files.ts）里的文件由静态层直接返回，不经过这里。
+ * 要用公开配置时加第三个参数 `config: ProjectFrontConfig`（./config.project.ts）。模板这里留着两个参数：类型检查借此保证旧写法一直可用。
  */
 export function gateProjectRequest(
   _request: Request,

@@ -10,7 +10,7 @@ const types = {
   packs: ['credit_pack'],
 } as const satisfies Record<Kind, readonly string[]>
 
-/** 定价页目录区到了某个状态（features/marketing/pricing-page.tsx 的 PricingBody） */
+/** 定价页目录区到了某个状态（features/marketing/pricing-frame.tsx 的 PricingBody） */
 export const pricingArea = (page: Page, state: 'loading' | 'ready' | 'unavailable') =>
   page.locator(`[data-pricing-state="${state}"]`)
 

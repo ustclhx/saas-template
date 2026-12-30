@@ -349,7 +349,7 @@ test('every failure logs the site, the step and the reason', async () => {
   assert.deepEqual(noKey.result, { status: 'skipped', count: 0 })
   assert.match(
     noKey.log,
-    /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set or not 8-128 letters, digits or dashes\)/,
+    /own\.example result: submitted 0 URLs \(INDEXNOW_KEY not set, not 8-128 letters, digits or dashes, or a reserved file name [^)]*\)\)/,
   )
 
   const noSnapshot = await run({ before: undefined, fetchImpl })

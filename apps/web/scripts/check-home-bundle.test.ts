@@ -195,6 +195,25 @@ describe('首页包检查', () => {
     ])
   })
 
+  it.each([
+    '../../src/features/auth/auth-client.ts',
+    '../../../../node_modules/.pnpm/better-auth@1/node_modules/better-auth/dist/client/config.mjs',
+  ])('水合闭包带进登录客户端（%s）时报出，登录页自己加载的不算', (source) => {
+    const map = JSON.stringify({ sources: [source], mappings: '' })
+    const root = fixture({
+      'index.html': '<script type="module" src="/assets/entry.js"></script>',
+      'assets/entry.js': 'import("./routes.js");',
+      'assets/routes.js': 'import"./session-end.js";const lazy=()=>import("./login.js");',
+      'assets/session-end.js': 'export const a=1;',
+      'assets/session-end.js.map': map,
+      'assets/login.js': 'export const b=1;',
+      'assets/login.js.map': map,
+    })
+    expect(checkHomeBundle(root).hydrationViolations).toEqual([
+      { asset: '/assets/session-end.js', marker: '登录客户端' },
+    ])
+  })
+
   it('加载器内联脚本中的入口路径也计入首页闭包', () => {
     const root = fixture({
       'index.html':

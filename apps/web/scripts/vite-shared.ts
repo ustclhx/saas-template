@@ -23,6 +23,7 @@ import {
 } from '../src/features/marketing/prerender.ts'
 import { PROJECT_PRICING_PREVIEW } from '../src/features/marketing/pricing-preview.project.ts'
 import { assertPricingPreview } from '../src/features/marketing/pricing-preview.ts'
+import { bundlerRuntimeMap } from './bundler-runtime-map.ts'
 import { clientAnalytics } from './client-analytics.ts'
 import { clientPricingMode } from './client-pricing-mode.ts'
 import { clientPureSchemas } from './client-pure-schemas.ts'
@@ -65,6 +66,28 @@ function nodePluginRegistry(): Plugin {
   }
 }
 
+/**
+ * 首页与路由表都用到的页头页脚，连同它的依赖单独成块。打包器默认会把它并进路由表那一块，
+ * 首页就要先静态加载整张路由表（首页脚本多约 75KB，check-home-bundle.mjs 会拦住）。
+ */
+function marketingShellChunk(): Plugin {
+  const group = {
+    name: 'marketing-shell',
+    test: /[\\/]src[\\/]features[\\/]marketing[\\/](?:marketing-shell\.tsx|site\.ts)$/,
+  }
+  return {
+    name: 'saas:marketing-shell-chunk',
+    apply: 'build',
+    config: () => ({
+      environments: {
+        client: {
+          build: { rolldownOptions: { output: { codeSplitting: { groups: [group] } } } },
+        },
+      },
+    }),
+  }
+}
+
 /** 两目标共用内容、文案、插件路由与预渲染范围；平台插件留在各自配置中。 */
 export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudflare') {
   const { i18n, marketing } = templateConfig
@@ -80,6 +103,8 @@ export function sitePlugins(serverEntry?: string, target: PluginTarget = 'cloudf
     clientAnalytics(templateConfig),
     clientPricingMode(templateConfig),
     clientPureSchemas(),
+    marketingShellChunk(),
+    bundlerRuntimeMap(),
     tailwindcss(),
     i18nMessages({
       i18n,

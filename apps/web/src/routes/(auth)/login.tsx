@@ -2,7 +2,7 @@ import { Badge, Button, useAppForm } from '@saas/ui'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useState } from 'react'
 import { z } from 'zod'
-import { authClient, signInCallbackURL } from '../../features/auth/auth-client.ts'
+import { authClient } from '../../features/auth/auth-client.ts'
 import {
   AuthDivider,
   AuthLayout,
@@ -16,6 +16,7 @@ import { loginHref } from '../../features/auth/login-href.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import type { AuthUiOptions, LastLoginMethod } from '../../features/auth/options.ts'
 import { signInErrorURL } from '../../features/auth/session-end.ts'
+import { signInCallbackURL } from '../../features/auth/sign-in-destination.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'

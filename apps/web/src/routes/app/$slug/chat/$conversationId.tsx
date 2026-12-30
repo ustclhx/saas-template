@@ -24,6 +24,8 @@ export const Route = createFileRoute('/app/$slug/chat/$conversationId')({
   head: ({ loaderData }) => ({
     meta: loaderData ? [{ title: loaderData.conversation.title || m.chat_ui_untitled() }] : [],
   }),
+  // 骨架默认留在路由表里，每个页面都会下载；单独拆包（pending-component.scan.test.ts 检查）
+  codeSplitGroupings: [['component'], ['pendingComponent'], ['notFoundComponent']],
   component: ConversationPage,
   pendingComponent: ChatPageSkeleton,
   // 对话区头部即页面标题（版式取舍 2），顶部条不再显示「对话」标题；

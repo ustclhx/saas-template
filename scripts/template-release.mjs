@@ -124,6 +124,10 @@ const projectOwnedFiles = [
     guidance: 'put template request handling in apps/web/src/front/index.ts',
   },
   {
+    path: 'apps/web/src/front/config.project.ts',
+    guidance: 'put template front build values in apps/web/scripts/build-front.ts',
+  },
+  {
     path: 'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
     guidance:
       'put template 404 and error page changes in apps/web/src/features/marketing/not-found.tsx',

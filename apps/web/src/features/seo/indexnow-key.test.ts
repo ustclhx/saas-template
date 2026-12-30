@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { indexNowKeyFile, indexNowKeyResponse, requestLogPath } from './indexnow-key.ts'
+import { indexNowKeyFile, indexNowKeyResponse } from './indexnow-key.ts'
+import { requestLogPath } from './request-log-path.ts'
 
 const KEY = 'fake0key0for0tests0Abcd'
 const ENV = { INDEXNOW_KEY: KEY }
@@ -59,6 +60,9 @@ it('日志路径：密钥文件地址及其变体只记模板，固定地址与�
     `/${KEY}%2etxt`,
     `/%66${KEY.slice(1)}.txt`,
     '/0123456789.txt',
+    // 只是开头或结尾与固定文件名相同的仍算密钥
+    '/llms-full-0123456789.txt',
+    '/0123456789-security.txt',
   ])
     expect(requestLogPath(path), path).toBe('/{key}.txt')
   for (const path of [
@@ -66,6 +70,11 @@ it('日志路径：密钥文件地址及其变体只记模板，固定地址与�
     '/robots.txt',
     '/llms.txt',
     '/indexnow.txt',
+    '/llms-full.txt',
+    '/zh/llms-full.txt',
+    '/LLMs-full.txt/',
+    '/security.txt',
+    '/.well-known/security.txt',
     '/sitemap.xml',
     '/blog/a',
     '/%zz',

@@ -9,7 +9,7 @@ import {
   withSentry,
 } from '@sentry/cloudflare'
 import { isNotFound, isRedirect } from '@tanstack/react-router'
-import { requestLogPath } from '../../features/seo/indexnow-key.ts'
+import { requestLogPath } from '../../features/seo/request-log-path.ts'
 
 export function sentryEnabled(env: Pick<Cloudflare.Env, 'SENTRY_DSN' | 'SENTRY_ENVIRONMENT'>) {
   return Boolean(
@@ -42,12 +42,15 @@ export function sentryOptions(env: Cloudflare.Env): CloudflareOptions {
   }
 }
 
-/** 共用脱敏之后，把 IndexNow 密钥文件地址换成与请求日志相同的模板；其他路径不变，便于定位。 */
+/** requestLogPath 只认路径：先去掉查询串与片段，带着它们时密钥文件地址认不出来 */
+const reportPath = (path: string) => requestLogPath(path.replace(/[?#].*$/, ''))
+
+/** 共用脱敏之后，把 IndexNow 密钥文件地址换成与请求日志相同的模板；其他路径不变，便于定位。查询串与片段一律不上报。 */
 export function webBeforeSend(event: ErrorEvent, hint?: EventHint): ErrorEvent {
   const scrubbed = sentryBeforeSend(event, hint)
   const { request, transaction } = scrubbed
-  if (request?.url) request.url = request.url.replace(/(?<=^https?:\/\/[^/]+)\/.*$/, requestLogPath)
-  if (transaction) scrubbed.transaction = transaction.replace(/\/\S*/, requestLogPath)
+  if (request?.url) request.url = request.url.replace(/(?<=^https?:\/\/[^/]+)\/.*$/, reportPath)
+  if (transaction) scrubbed.transaction = transaction.replace(/\/\S*/, reportPath)
   return scrubbed
 }
 

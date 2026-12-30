@@ -11,13 +11,13 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { assertRealSession } from '../features/admin/impersonation.ts'
-import { safeAppDestination } from '../features/auth/auth-client.ts'
 import {
   BANNED_ERROR,
   loginHref,
   pageLoginHref,
   withCurrentPage,
 } from '../features/auth/login-href.ts'
+import { safeAppDestination } from '../features/auth/sign-in-destination.ts'
 import { readRequestSession } from '../features/i18n/session.server.ts'
 import { getLocale } from '../paraglide/runtime.js'
 import { requireFeature } from './feature-gates.ts'

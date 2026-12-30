@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, locales, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { groupPricingPlans, type PricingPlan, packExpiryDays } from '../marketing/pricing-data.ts'
-import { PricingFacts, PricingGroups } from '../marketing/pricing-page.tsx'
+import { PricingFacts } from '../marketing/pricing-frame.tsx'
+import { PricingGroups } from '../marketing/pricing-page.tsx'
 import { PackOption } from './billing-sections.tsx'
 import {
   batchExpiry,

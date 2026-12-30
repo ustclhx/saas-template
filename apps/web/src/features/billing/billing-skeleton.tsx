@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { Bone } from '../shared/bone.tsx'
 
-// 账单页卡片外框与加载骨架单独成文件：路由的 pendingComponent 不参与默认代码分割，
-// 与 billing-sections 同模块时会把账单区块、提示与积分领取组件带进每个页面的客户端入口包
+// 账单页卡片外框与加载骨架单独成文件，骨架单独拆包（路由的 codeSplitGroupings）：
+// 与 billing-sections 同模块时，要等账单区块、提示与积分领取组件都下载完才看得到骨架
 
 export function BillingCard({
   className,

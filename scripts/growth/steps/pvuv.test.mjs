@@ -360,7 +360,7 @@ describe('--write-config', () => {
       }
       const outfile = join(root, 'front.mjs')
       const security = frontSecurity({ ...vars, ...extraVars }, config)
-      await bundleFront({ security, version: 'v', outfile })
+      await bundleFront({ security, project: {}, version: 'v', outfile })
       const { default: front } = await import(`${pathToFileURL(outfile)}?${Math.random()}`)
       const page = new Response('<p>', { headers: { 'content-type': 'text/html' } })
       const response = await front.fetch(

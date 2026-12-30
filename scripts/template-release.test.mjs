@@ -488,6 +488,11 @@ for (const [file, initial, modifiedContent] of [
     'export const gateProjectRequest = () => null\n',
   ],
   [
+    'apps/web/src/front/config.project.ts',
+    'export const projectFrontConfig = () => ({})\n',
+    "export const projectFrontConfig = () => ({ site: 'own' })\n",
+  ],
+  [
     'apps/web/src/features/app-shell/root-fallbacks.project.tsx',
     "export { ErrorPage as RootError } from '../marketing/not-found.tsx'\n",
     "export { BrandError as RootError } from '../brand/error.tsx'\n",

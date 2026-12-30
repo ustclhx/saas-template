@@ -9,7 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { inspectPricingHtml, offerPrices } from '../../../../scripts/deploy/pricing-html.mjs'
 import templateConfig from '../../../../template.config.ts'
 import { prerenderedAuthPages } from '../../src/features/marketing/prerender.ts'
+import { PROJECT_PRICING_KIND } from '../../src/features/marketing/pricing-kind.project.ts'
 import { publicPricing } from '../../src/features/marketing/public-pricing.ts'
+import { PROJECT_PRIVATE_PATHS } from '../../src/features/seo/private-paths.project.ts'
 import { REPLY } from './model.ts'
 import { modelKey, seedChat, seedPricing } from './seed.ts'
 
@@ -81,11 +83,12 @@ async function member() {
 type Member = Awaited<ReturnType<typeof member>>
 let user: Member
 let modelId = ''
-let publicAmounts: string[] = []
+let onSale: Awaited<ReturnType<typeof seedPricing>> = { plans: 0, amounts: [] }
 
 beforeAll(async () => {
   const [provider] = templateConfig.billing.providers
-  if (templateConfig.billing.enabled && provider) publicAmounts = await seedPricing(sql, provider)
+  if (templateConfig.billing.enabled && provider)
+    onSale = await seedPricing(sql, provider, PROJECT_PRICING_KIND)
   user = await member()
   modelId = await seedChat(sql, db, user.workspaceId)
 })
@@ -195,10 +198,13 @@ const pricingPages = locales.map((locale) =>
   locale === templateConfig.i18n.defaultLocale ? '/pricing' : `/${locale.toLowerCase()}/pricing`,
 )
 const langOf = (page: string) => locales[pricingPages.indexOf(page)] ?? ''
-/** 套餐区里去应用付款的链接 */
+/** 套餐区里去付款的链接：进应用，或项目自己登记的登录后入口（private-paths.project.ts） */
 const paidLinks = (html: string) => {
   const area = html.slice(html.indexOf('data-pricing-state'), html.indexOf('id="pricing-faq"'))
-  return area.match(/<a\b[^>]*href="[^"]*\/app"/g)?.length ?? 0
+  const entries = ['/app', ...PROJECT_PRIVATE_PATHS]
+  return [...area.matchAll(/<a\b[^>]*href="([^"?#]*)/g)].filter(([, path]) =>
+    entries.some((entry) => path?.endsWith(entry)),
+  ).length
 }
 describe('定价页', () => {
   const pages = pricingPages
@@ -213,9 +219,9 @@ describe('定价页', () => {
     const response = await visit(page, { headers: { 'user-agent': agent } })
     const html = await response.text()
     expect(response.status).toBe(200)
-    expect(offerPrices(html).sort()).toEqual(publicAmounts)
+    expect(offerPrices(html).sort()).toEqual(onSale.amounts)
     expect(inspectPricingHtml(html, langOf(page))).toEqual({})
-    expect(paidLinks(html)).toBe(3)
+    expect(paidLinks(html)).toBe(onSale.plans)
   })
 
   it.skipIf(!templateConfig.billing.enabled)(
@@ -230,6 +236,7 @@ describe('定价页', () => {
       const waiting = () => sql`select query from pg_stat_activity
         where datname = current_database() and usename = current_user and wait_event_type = 'Lock'`
       const owner = postgres(process.env.MIGRATION_DATABASE_URL ?? '', { max: 1 })
+      let other: Promise<unknown> | undefined
       try {
         await owner.begin(async (tx) => {
           const tables = await tx<{ name: string }[]>`
@@ -240,18 +247,21 @@ describe('定价页', () => {
           for (const page of pages) {
             const response = await visit(page)
             expect(response.status).toBe(200)
-            expect(offerPrices(await response.text()).sort()).toEqual(publicAmounts)
+            expect(offerPrices(await response.text()).sort()).toEqual(onSale.amounts)
           }
           expect(await waiting()).toEqual([])
-          // 对照：别的动态页面会读公告，此时停在等锁上，说明上面的查法有效、公告确实没有缓存
-          const other = visit('/no-such-page').then((response) => response.body?.cancel())
+          // 对照：已登录打开应用必然查会话，此时停在等锁上，说明上面的查法有效
+          other = visit('/app', { headers: { cookie: user.cookie } }).then((response) =>
+            response.body?.cancel(),
+          )
           await expect
             .poll(async () => (await waiting()).map(({ query }) => query).join(), {
               timeout: 10_000,
             })
-            .toContain('"setting"')
-          await other
+            .toContain('"session"')
         })
+        // 锁随事务结束放开，应用页才返回
+        await other
       } finally {
         await owner.end()
       }
@@ -264,7 +274,7 @@ describe('定价页', () => {
       const response = await fetch(context.noQueue + page)
       const html = await response.text()
       expect([response.status, response.headers.get('cache-control')]).toEqual([200, 'no-store'])
-      expect(offerPrices(html).sort()).toEqual(publicAmounts)
+      expect(offerPrices(html).sort()).toEqual(onSale.amounts)
       expect(inspectPricingHtml(html, langOf(page))).toEqual({})
       // 应用此时打不开：价格在，去应用付款的链接没有
       expect(paidLinks(html)).toBe(0)

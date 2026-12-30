@@ -2,8 +2,8 @@ import { Button } from '@saas/ui'
 import { CircleAlert } from '@saas/ui/icons'
 import { m } from '@web/paraglide/messages.js'
 
-// 列表页的加载与失败态单独成文件：路由的 pendingComponent / errorComponent 不参与默认代码分割，
-// 与列表页同模块时会把对话格式化（含 zod schema）拉进客户端入口包（check-home-bundle 拦截）
+// 列表页的加载与失败态单独成文件、各自单独拆包（路由的 codeSplitGroupings）：
+// 与列表页同模块时，要等对话格式化（含 zod schema）等代码下载完才看得到
 
 /** 加载中（路由 pendingComponent，设计稿 List.dc.html 的 loading） */
 export function AgentListSkeleton() {
