@@ -6,6 +6,7 @@ import { renderEmail } from '@saas/email'
 import { type EmailQueueMessage, parseEmailQueueMessage } from '@saas/email/queue'
 import { newId } from '@saas/shared'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { invitationPath } from '../src/features/auth/invitation-path.ts'
 import { createQueueAuthEmailSender, userLocaleByEmail } from '../src/server/auth-email.ts'
 
 // tasks.md 3.2：认证邮件只入队，用户请求不受邮件服务影响（specs/user-auth「邮件服务暂时不可用」）。
@@ -39,6 +40,7 @@ function setup() {
       appName: 'TestApp',
       appUrl: APP_URL,
       resolveLocale: userLocaleByEmail(db),
+      invitationPath,
     }),
   })
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>

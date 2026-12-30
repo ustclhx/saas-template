@@ -17,6 +17,7 @@ export const Route = createFileRoute('/api/dev/email')({
             queue,
             appName: 'Dev',
             appUrl: origin,
+            invitationPath: null,
           })
           await sendEmail({ type: 'verify-email', to: 'dev@example.com', url: `${origin}/` })
           return Response.json({ queued: { template: 'verify-email', to: 'dev@example.com' } })

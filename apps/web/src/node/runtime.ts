@@ -24,6 +24,7 @@ import { APIError } from 'better-auth/api'
 import { z } from 'zod'
 import { handleAuthRequest } from '../features/admin/impersonation-http.ts'
 import { createSignUpRecorder } from '../features/analytics/server.ts'
+import { invitationPath } from '../features/auth/invitation-path.ts'
 import { createBillingDeletionSteps } from '../features/billing/deletion.server.ts'
 import { assertSignupAdmission } from '../features/growth/service.ts'
 import { cacheAlertSender } from '../features/notifications/operations.ts'
@@ -213,6 +214,7 @@ export async function createNodeWebProcess(
           appName: templateConfig.app.name,
           appUrl: config.APP_URL,
           resolveLocale: userLocaleByEmail(database),
+          invitationPath,
         }),
         ...(storage?.shareCards && {
           cleanupShareCards: createShareCardInvalidator(

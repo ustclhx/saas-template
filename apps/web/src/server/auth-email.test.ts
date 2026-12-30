@@ -2,8 +2,6 @@ import type { AuthEmail } from '@saas/auth'
 import { EMAIL_OTP_EXPIRES_IN_MINUTES } from '@saas/auth/otp-expiry'
 import { type EmailQueueMessage, parseEmailQueueMessage } from '@saas/email/queue'
 import { describe, expect, it } from 'vitest'
-import { loginHref } from '../features/auth/login-href.ts'
-import { locales } from '../paraglide/runtime.js'
 import { createQueueAuthEmailSender, invitationUrl, toTemplate } from './auth-email.ts'
 
 const APP_URL = 'https://app.example.com'
@@ -18,6 +16,7 @@ function setup(resolveLocale?: (email: string) => Promise<string | null>) {
     },
     appName: 'MyApp',
     appUrl: APP_URL,
+    invitationPath: (locale) => (locale ? `/${locale}/accept-invitation` : '/accept-invitation'),
     ...(resolveLocale && { resolveLocale }),
   })
   return { sent, sendEmail }
@@ -117,7 +116,7 @@ describe('toTemplate', () => {
       },
     ],
   ])('%o', (email, expected) => {
-    expect(toTemplate(email, APP_URL)).toEqual(expected)
+    expect(toTemplate(email, APP_URL, '/accept-invitation')).toEqual(expected)
   })
 
   it('不支持的邀请角色不发邮件', () => {
@@ -129,29 +128,27 @@ describe('toTemplate', () => {
       inviterName: 'Alice',
       role: 'unknown',
     }
-    expect(() => toTemplate(email, APP_URL)).toThrow('Unsupported invitation role: unknown')
+    expect(() => toTemplate(email, APP_URL, '/accept-invitation')).toThrow(
+      'Unsupported invitation role: unknown',
+    )
   })
 
   it('邀请链接对 ID 编码', () => {
-    expect(invitationUrl(`${APP_URL}/`, 'a/b')).toBe(`${APP_URL}/accept-invitation?id=a%2Fb`)
+    expect(invitationUrl(`${APP_URL}/`, 'a/b', '/accept-invitation')).toBe(
+      `${APP_URL}/accept-invitation?id=a%2Fb`,
+    )
   })
 
-  it('邀请链接打开收件人语言的页面；没注册或语言不在本站时用默认语言', async () => {
-    const open = async (locale: string | null) => {
-      const { sent, sendEmail } = setup(async () => locale)
-      await sendEmail({
-        type: 'invitation',
-        to: 'a@example.com',
-        invitationId: 'inv-1',
-        workspaceName: 'Acme',
-        inviterName: 'Alice',
-        role: 'member',
-      })
-      const props = sent[0]?.body.props
-      return props && 'url' in props ? new URL(props.url).pathname : undefined
-    }
-    for (const locale of locales)
-      expect(await open(locale)).toBe(loginHref(locale, '/accept-invitation'))
-    for (const locale of [null, 'xx']) expect(await open(locale)).toBe('/accept-invitation')
+  it('邀请链接用收件人语言对应的页面', async () => {
+    const { sent, sendEmail } = setup(async () => 'zh')
+    await sendEmail({
+      type: 'invitation',
+      to: 'a@example.com',
+      invitationId: 'inv-1',
+      workspaceName: 'Acme',
+      inviterName: 'Alice',
+      role: 'member',
+    })
+    expect(sent[0]?.body.props).toMatchObject({ url: `${APP_URL}/zh/accept-invitation?id=inv-1` })
   })
 })

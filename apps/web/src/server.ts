@@ -42,6 +42,7 @@ import {
   isPublicApiPath,
   normalizePublicApiNotFound,
 } from './features/api-keys/gate.ts'
+import { invitationPath } from './features/auth/invitation-path.ts'
 import { createBillingDeletionSteps } from './features/billing/deletion.server.ts'
 import { assertSignupAdmission } from './features/growth/service.ts'
 import { gateLocaleRequest } from './features/i18n/gate.ts'
@@ -309,6 +310,7 @@ function createCloudflareWebRuntime(
       appName: templateConfig.app.name,
       appUrl: config.APP_URL,
       resolveLocale: userLocaleByEmail(db),
+      invitationPath,
     })
     // 本地调试行为与旧接线一致；生产队列消息不写入日志。
     const sendEmail: SendAuthEmail = import.meta.env.DEV

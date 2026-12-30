@@ -236,7 +236,7 @@ MINOR，不兼容是。Cloudflare 上的网站从一个 Worker 改为两个（�
   - 找回密码的邮件链接回到提交时那种语言的页面；空间邀请的链接打开收件人语言的页面，还没注册的收件人用默认语言。
   - 账户页各区块的底色、标题和间距统一。定价页在浏览器关掉 JavaScript 时的提示改成更清楚的说法。
 - 对你的影响：文案键 `account_password_nopassword` 和 `auth_your_password_has_been_updated_other_signed_in` 的意思变了，键名不变；新增 `account_password_set` 和 `account_twofactor_passwordonly`。重置密码让所有设备退出是原有行为，没有改。
-- 要你做什么：改过这两条旧文案或加过其他语言的，按新的意思重写，并补上两个新键的译文。自己渲染 `PasswordSection` 或 `TwoFactorSection` 的，补上 `passwordAvailable` 参数，值取自 `loadAccount`。项目自己调用 `requestPasswordReset` 的，`redirectTo` 写成 `loginHref(getLocale(), '/reset-password')`；写死公开页面地址的，单元测试会报出来。
+- 要你做什么：改过这两条旧文案或加过其他语言的，按新的意思重写，并补上两个新键的译文。自己渲染 `PasswordSection` 或 `TwoFactorSection` 的，补上 `passwordAvailable` 参数，值取自 `loadAccount`。自己调用 `createQueueAuthEmailSender` 的，补上 `invitationPath` 参数：会发邀请的传 `features/auth/invitation-path.ts` 里的同名函数，不发的传 `null`。项目自己调用 `requestPasswordReset` 的，`redirectTo` 写成 `loginHref(getLocale(), '/reset-password')`；写死公开页面地址的，单元测试会报出来。
 
 ### 没启用的统计代码不再下载给访客
 

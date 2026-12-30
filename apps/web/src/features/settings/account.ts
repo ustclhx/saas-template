@@ -29,9 +29,9 @@ export async function loadAccount(
   user: User,
   config: TemplateConfig,
 ): Promise<AccountView> {
-  const accounts = await db.query.account.findMany({
-    columns: { providerId: true, password: true },
-    where: (a, { eq }) => eq(a.userId, user.id),
+  const credential = await db.query.account.findFirst({
+    columns: { id: true, password: true },
+    where: (a, { and, eq }) => and(eq(a.userId, user.id), eq(a.providerId, 'credential')),
   })
   return {
     user: {
@@ -44,7 +44,7 @@ export async function loadAccount(
       timezone: user.timezone,
       twoFactorEnabled: user.twoFactorEnabled === true,
     },
-    hasPassword: accounts.some((a) => a.providerId === 'credential' && a.password),
+    hasPassword: Boolean(credential?.password),
     passwordAvailable: config.auth.emailPassword,
     twoFactorAvailable: config.auth.twoFactor,
     locales: config.i18n.locales,
