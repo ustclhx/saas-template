@@ -158,7 +158,6 @@ describe('设置页数据', () => {
         twoFactorEnabled: false,
       },
       hasPassword: true,
-      socialLogin: false,
       passwordAvailable: true,
       twoFactorAvailable: false,
       locales: ['en', 'zh'],
@@ -167,16 +166,11 @@ describe('设置页数据', () => {
 
     // 用邮箱验证码注册的账号：没有任何登录凭据记录
     await s.db.$client`delete from account where user_id = ${u.id}`
-    expect(await loadAccount(s.db, user, config(false))).toMatchObject({
-      hasPassword: false,
-      socialLogin: false,
-    })
+    expect((await loadAccount(s.db, user, config(false))).hasPassword).toBe(false)
     await s.db
       .$client`insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
       values (${newId()}, 'google-1', 'google', ${u.id}, now(), now())`
-    expect(await loadAccount(s.db, user, config(false))).toMatchObject({
-      hasPassword: false,
-      socialLogin: true,
-    })
+    // 又绑定了第三方账号：仍是没有密码
+    expect((await loadAccount(s.db, user, config(false))).hasPassword).toBe(false)
   })
 })

@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
+import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { m } from '../../paraglide/messages.js'
 import { baseLocale, overwriteGetLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { SignupBonusSection } from '../billing/signup-section.tsx'
+import { DeletionSection } from '../deletion/deletion-section.tsx'
 import type { AccountView } from './account.ts'
 import {
   EmailVerificationSection,
   PasswordSection,
   PreferencesSection,
+  TwoFactorSection,
 } from './account-sections.tsx'
 import { ACCOUNT_COPY } from './copy.ts'
 
@@ -70,21 +73,25 @@ describe.runIf(!templateConfig.i18n.enabled)('account preferences without i18n',
 })
 
 describe('没有密码的账号', () => {
-  const render = (props: { socialLogin: boolean; passwordAvailable: boolean }) =>
-    renderToStaticMarkup(<PasswordSection user={user} hasPassword={false} {...props} />)
+  const texts = (section: ReactElement) =>
+    [
+      ...new DOMParser()
+        .parseFromString(renderToStaticMarkup(section), 'text/html')
+        .querySelectorAll('p'),
+    ].map((p) => p.textContent)
+  const password = (passwordAvailable: boolean) =>
+    texts(<PasswordSection user={user} hasPassword={false} {...{ passwordAvailable }} />)
+  const twoFactor = (passwordAvailable: boolean) =>
+    texts(<TwoFactorSection user={user} hasPassword={false} {...{ passwordAvailable }} />)
 
-  it('按实际登录方式说明为什么没有密码', () => {
-    const social = render({ socialLogin: true, passwordAvailable: false })
-    const email = render({ socialLogin: false, passwordAvailable: false })
-    const text = (html: string) =>
-      new DOMParser().parseFromString(html, 'text/html').querySelector('p')?.textContent
-    expect(text(social)).toBe(m.account_password_nopassword_social())
-    expect(text(email)).toBe(m.account_password_nopassword_email())
+  it('只说没有设置密码，不猜登录方式；开着邮箱密码登录时才给设置入口', () => {
+    expect(password(true)).toEqual([m.account_password_nopassword(), m.account_password_set()])
+    expect(password(false)).toEqual([m.account_password_nopassword()])
   })
 
-  it('开着邮箱密码登录时给出找回密码页的入口，关着时不给', () => {
-    expect(render({ socialLogin: false, passwordAvailable: true })).toContain('/forgot-password')
-    expect(render({ socialLogin: false, passwordAvailable: false })).not.toContain('<a')
+  it('两步验证：能设密码时引导先设置，没开邮箱密码登录时说明本站用不了', () => {
+    expect(twoFactor(true)).toEqual([m.account_twofactor_needspassword()])
+    expect(twoFactor(false)).toEqual([m.account_twofactor_passwordonly()])
   })
 })
 
@@ -102,4 +109,18 @@ it('注册积分区块的底色、边框、标题与间距和其他区块一致'
   ).toEqual(
     look(renderToStaticMarkup(<EmailVerificationSection user={user} callbackError={undefined} />)),
   )
+})
+
+it.each([undefined, { id: 'w', name: 'Acme' }])('删除区块由自己的标题命名：%o', (workspace) => {
+  const html = renderToStaticMarkup(
+    <DeletionSection
+      accountUserId="user"
+      supportEmail="support@example.com"
+      {...(workspace && { workspace })}
+    />,
+  )
+  const section = new DOMParser().parseFromString(html, 'text/html').querySelector('section')
+  const id = section?.querySelector('h2')?.id
+  expect(id).toBeTruthy()
+  expect(section?.getAttribute('aria-labelledby')).toBe(id)
 })

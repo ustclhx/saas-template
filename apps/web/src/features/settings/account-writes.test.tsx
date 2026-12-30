@@ -43,7 +43,7 @@ import {
   TwoFactorSection,
 } from './account-sections.tsx'
 
-const password = { hasPassword: true, socialLogin: false, passwordAvailable: true }
+const password = { hasPassword: true, passwordAvailable: true }
 
 afterEach(() => {
   cleanup()
@@ -229,7 +229,7 @@ describe('两步验证的状态文字', () => {
           : { status: true, token: 'session', user: {} },
       ),
     )
-    render(<TwoFactorSection user={{ ...user, id: 'user-two-factor' }} hasPassword />)
+    render(<TwoFactorSection user={{ ...user, id: 'user-two-factor' }} {...password} />)
     const section = within(screen.getByRole('region'))
     const state = () => section.getByRole('heading').nextElementSibling?.textContent
     expect(state()).toBe(m.account_twofactor_disabled())
@@ -288,7 +288,7 @@ const FORMS: readonly (readonly [string, () => void, (locale: Locale) => string]
   [
     '开启两步验证表单',
     () => {
-      const { container } = render(<TwoFactorSection user={user} hasPassword />)
+      const { container } = render(<TwoFactorSection user={user} {...password} />)
       for (const input of container.querySelectorAll('input'))
         fireEvent.change(input, { target: { value: 'long-enough-1' } })
     },

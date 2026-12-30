@@ -11,6 +11,9 @@ import type { QueueProducer } from '@saas/platform'
 import { newId } from '@saas/shared'
 import { withRequestId } from '@saas/shared/log'
 import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
+import { loginHref } from '../features/auth/login-href.ts'
+import { preferredLocale } from '../features/i18n/browser-locale.ts'
+import { baseLocale, locales } from '../paraglide/runtime.js'
 
 /**
  * 认证邮件的发送函数（tasks.md 3.2）：把 `createAuth` 发出的 `AuthEmail` 转成 EMAIL_QUEUE 消息，
@@ -31,9 +34,14 @@ import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
  * ```
  */
 
-/** 接受邀请页面的地址（页面在 tasks.md 4.5 实现） */
-export function invitationUrl(appUrl: string, invitationId: string): string {
-  const url = new URL('/accept-invitation', appUrl)
+/** 接受邀请页面的地址，与邮件用同一种语言：收件人还没注册或语言不在本站时用默认语言的页面 */
+export function invitationUrl(
+  appUrl: string,
+  invitationId: string,
+  locale?: string | null,
+): string {
+  const language = preferredLocale(locale ? [locale] : [], locales) ?? baseLocale
+  const url = new URL(loginHref(language, '/accept-invitation'), appUrl)
   url.searchParams.set('id', invitationId)
   return url.toString()
 }
@@ -51,8 +59,8 @@ export interface QueueAuthEmailSenderOptions {
 
 export function createQueueAuthEmailSender(options: QueueAuthEmailSenderOptions): SendAuthEmail {
   return async (email) => {
-    const { template, props } = toTemplate(email, options.appUrl)
     const locale = (await options.resolveLocale?.(email.to)) ?? null
+    const { template, props } = toTemplate(email, options.appUrl, locale)
     const message = {
       v: EMAIL_QUEUE_MESSAGE_VERSION,
       template,
@@ -76,7 +84,11 @@ type TemplateMessage = {
 }[EmailTemplateName]
 
 /** `AuthEmail` → 模板名与 props */
-export function toTemplate(email: AuthEmail, appUrl: string): TemplateMessage {
+export function toTemplate(
+  email: AuthEmail,
+  appUrl: string,
+  locale?: string | null,
+): TemplateMessage {
   switch (email.type) {
     case 'verify-email':
       return { template: 'verify-email', props: { url: email.url } }
@@ -113,7 +125,7 @@ export function toTemplate(email: AuthEmail, appUrl: string): TemplateMessage {
       return {
         template: 'workspace-invitation',
         props: {
-          url: invitationUrl(appUrl, email.invitationId),
+          url: invitationUrl(appUrl, email.invitationId, locale),
           workspaceName: email.workspaceName,
           inviterName: email.inviterName,
           role: email.role,

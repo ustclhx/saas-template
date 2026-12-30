@@ -49,11 +49,14 @@ function AccountPage() {
       <PasswordSection
         user={user}
         hasPassword={account.hasPassword}
-        socialLogin={account.socialLogin}
         passwordAvailable={account.passwordAvailable}
       />
       {account.twoFactorAvailable && (
-        <TwoFactorSection user={user} hasPassword={account.hasPassword} />
+        <TwoFactorSection
+          user={user}
+          hasPassword={account.hasPassword}
+          passwordAvailable={account.passwordAvailable}
+        />
       )}
       <DeletionSection
         accountUserId={user.id}

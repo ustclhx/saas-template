@@ -15,8 +15,6 @@ export interface AccountView {
   }
   /** 是否有密码凭据：用第三方账号、邮箱验证码或登录链接注册的账号没有密码，不能修改密码或开启两步验证 */
   readonly hasPassword: boolean
-  /** 是否绑定了第三方账号；没有密码时，据此说明用什么方式登录 */
-  readonly socialLogin: boolean
   /** 没有密码时能否经找回密码页设置一个：模板配置 `auth.emailPassword` */
   readonly passwordAvailable: boolean
   /** 模板配置 `auth.twoFactor` */
@@ -47,7 +45,6 @@ export async function loadAccount(
       twoFactorEnabled: user.twoFactorEnabled === true,
     },
     hasPassword: accounts.some((a) => a.providerId === 'credential' && a.password),
-    socialLogin: accounts.some((a) => a.providerId !== 'credential'),
     passwordAvailable: config.auth.emailPassword,
     twoFactorAvailable: config.auth.twoFactor,
     locales: config.i18n.locales,

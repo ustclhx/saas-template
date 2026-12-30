@@ -291,11 +291,10 @@ export function EmailVerificationSection({
 export function PasswordSection({
   user,
   hasPassword,
-  socialLogin,
   passwordAvailable,
 }: {
   readonly user: Pick<User, 'id'>
-} & Pick<AccountView, 'hasPassword' | 'socialLogin' | 'passwordAvailable'>) {
+} & Pick<AccountView, 'hasPassword' | 'passwordAvailable'>) {
   const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
   const form = useAppForm({
@@ -318,7 +317,7 @@ export function PasswordSection({
   if (!hasPassword) {
     return (
       <Section title={copy.heading}>
-        <p>{socialLogin ? copy.noPasswordSocial : copy.noPasswordEmail}</p>
+        <p>{copy.noPassword}</p>
         {passwordAvailable && (
           <p>
             <Link to="/forgot-password" className="underline">
@@ -373,10 +372,10 @@ export function PasswordSection({
 export function TwoFactorSection({
   user,
   hasPassword,
+  passwordAvailable,
 }: {
   readonly user: User
-  readonly hasPassword: boolean
-}) {
+} & Pick<AccountView, 'hasPassword' | 'passwordAvailable'>) {
   const router = useRouter()
   const pageLocale = usePageLocale()
   const [status, setStatus] = useState<Status>(null)
@@ -430,7 +429,8 @@ export function TwoFactorSection({
   if (!hasPassword) {
     return (
       <Section title={copy.heading}>
-        <p>{copy.needsPassword}</p>
+        {/* 没开邮箱密码登录时设不了密码，不能叫人先去设 */}
+        <p>{passwordAvailable ? copy.needsPassword : copy.passwordOnly}</p>
       </Section>
     )
   }

@@ -2,6 +2,8 @@ import type { AuthEmail } from '@saas/auth'
 import { EMAIL_OTP_EXPIRES_IN_MINUTES } from '@saas/auth/otp-expiry'
 import { type EmailQueueMessage, parseEmailQueueMessage } from '@saas/email/queue'
 import { describe, expect, it } from 'vitest'
+import { loginHref } from '../features/auth/login-href.ts'
+import { locales } from '../paraglide/runtime.js'
 import { createQueueAuthEmailSender, invitationUrl, toTemplate } from './auth-email.ts'
 
 const APP_URL = 'https://app.example.com'
@@ -132,5 +134,24 @@ describe('toTemplate', () => {
 
   it('邀请链接对 ID 编码', () => {
     expect(invitationUrl(`${APP_URL}/`, 'a/b')).toBe(`${APP_URL}/accept-invitation?id=a%2Fb`)
+  })
+
+  it('邀请链接打开收件人语言的页面；没注册或语言不在本站时用默认语言', async () => {
+    const open = async (locale: string | null) => {
+      const { sent, sendEmail } = setup(async () => locale)
+      await sendEmail({
+        type: 'invitation',
+        to: 'a@example.com',
+        invitationId: 'inv-1',
+        workspaceName: 'Acme',
+        inviterName: 'Alice',
+        role: 'member',
+      })
+      const props = sent[0]?.body.props
+      return props && 'url' in props ? new URL(props.url).pathname : undefined
+    }
+    for (const locale of locales)
+      expect(await open(locale)).toBe(loginHref(locale, '/accept-invitation'))
+    for (const locale of [null, 'xx']) expect(await open(locale)).toBe('/accept-invitation')
   })
 })
