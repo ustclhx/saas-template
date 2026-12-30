@@ -13,8 +13,10 @@ export interface AccountView {
     readonly timezone: string | null
     readonly twoFactorEnabled: boolean
   }
-  /** 是否有密码凭据：只用 OAuth 注册的账号没有密码，不能修改密码或开启两步验证 */
+  /** 是否有密码凭据：用第三方账号、邮箱验证码或登录链接注册的账号没有密码，不能修改密码或开启两步验证 */
   readonly hasPassword: boolean
+  /** 没有密码时能否经找回密码页设置一个：模板配置 `auth.emailPassword` */
+  readonly passwordAvailable: boolean
   /** 模板配置 `auth.twoFactor` */
   readonly twoFactorAvailable: boolean
   /** 可选的界面语言（模板配置 `i18n.locales`） */
@@ -43,6 +45,7 @@ export async function loadAccount(
       twoFactorEnabled: user.twoFactorEnabled === true,
     },
     hasPassword: Boolean(credential?.password),
+    passwordAvailable: config.auth.emailPassword,
     twoFactorAvailable: config.auth.twoFactor,
     locales: config.i18n.locales,
   }

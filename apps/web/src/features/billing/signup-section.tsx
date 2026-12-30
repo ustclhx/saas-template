@@ -6,6 +6,7 @@ import { sessionEndMessage } from '../auth/session-end.ts'
 import { useMountedRef } from '../auth/use-mounted.ts'
 import { usePageLocale } from '../i18n/page-locale.ts'
 import { knownErrorMessage } from '../settings/copy.ts'
+import { Section } from '../settings/section.tsx'
 import { claimSignupBonus } from './signup.functions.ts'
 
 export function SignupBonusSection({
@@ -81,8 +82,7 @@ export function SignupBonusSection({
     }
   }
   return (
-    <section data-testid="signup-credits" className="rounded-xl border p-6">
-      <h2 className="font-semibold">{m.billing_signup_title()}</h2>
+    <Section title={m.billing_signup_title()} testId="signup-credits">
       {total === null ? (
         <>
           <p>
@@ -104,6 +104,6 @@ export function SignupBonusSection({
       ) : (
         <p role="status">{m.billing_signup_received({ credits: total })}</p>
       )}
-    </section>
+    </Section>
   )
 }

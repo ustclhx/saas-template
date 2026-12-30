@@ -9,11 +9,13 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
+import { loginHref } from '../../features/auth/login-href.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
+import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
@@ -89,8 +91,8 @@ function ForgotPasswordForm({ siteKey }: { siteKey: string | null }) {
       const data = await run((headers) =>
         authClient().requestPasswordReset({
           email: value.email,
-          // 邮件链接经 /api/auth/reset-password/:token 校验后回到该页，带 ?token= 或 ?error=
-          redirectTo: '/reset-password',
+          // 邮件链接经 /api/auth/reset-password/:token 校验后回到该页，带 ?token= 或 ?error=，与本页同一种语言
+          redirectTo: loginHref(getLocale(), '/reset-password'),
           fetchOptions: { headers },
         }),
       )

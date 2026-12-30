@@ -1,5 +1,5 @@
 import { Button } from '@saas/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import type { Locale } from '../../paraglide/runtime.js'
 import { signOut as signOutClient } from '../auth/auth-client.ts'
@@ -31,6 +31,7 @@ export function DeletionSection({
   supportEmail: string
   refundReminder?: { eligibleCount: number; pendingCount: number; billingHref: string }
 }) {
+  const headingId = useId()
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => setHydrated(true), [])
   const [confirmation, setConfirmation] = useState('')
@@ -91,8 +92,11 @@ export function DeletionSection({
     }
   }
   return (
-    <section className="grid gap-3 rounded-lg border border-destructive p-6">
-      <h2 className="font-semibold text-title">
+    <section
+      aria-labelledby={headingId}
+      className="grid gap-3 rounded-lg border border-destructive p-6"
+    >
+      <h2 id={headingId} className="font-semibold text-title">
         {workspace ? m.account_deletion_heading_workspace() : m.account_deletion_heading_account()}
       </h2>
       <p>

@@ -172,33 +172,34 @@ describe('修改密码后其他会话失效', () => {
     expect(old.status).toBe(401)
   })
 
-  it('经找回密码重置后吊销全部会话', async () => {
+  it('已登录的人经找回密码重置后，当前和其他设备的会话都失效', async () => {
     const s = setup()
     const u = await signUp(s, 'reset')
-    const before = await signIn(s, u.address)
+    const sessions = [await signIn(s, u.address), await signIn(s, u.address)]
+    const cookie = sessions[0]?.cookie ?? ''
 
-    const request = await s.post('/request-password-reset', {
-      email: u.address,
-      redirectTo: '/reset-password',
-    })
+    const request = await s.post(
+      '/request-password-reset',
+      { email: u.address, redirectTo: '/reset-password' },
+      { cookie },
+    )
     expect(request.status).toBe(200)
     const mail = s.sent.find((m) => m.type === 'reset-password')
     const token = new URL(mail?.type === 'reset-password' ? mail.url : '').pathname.split('/').pop()
-    const reset = await s.post('/reset-password', {
-      token,
-      newPassword: 'another-long-password-2',
-    })
+    const reset = await s.post(
+      '/reset-password',
+      { token, newPassword: 'another-long-password-2' },
+      { cookie },
+    )
     expect(reset.status).toBe(200)
 
-    expect(
-      await s.db.query.session.findFirst({ where: (t, { eq }) => eq(t.token, before.token) }),
-    ).toBeUndefined()
-    await expect(
-      requireFreshSession({
-        auth: s.auth,
-        db: s.db,
-        headers: new Headers({ cookie: before.cookie }),
-      }),
-    ).rejects.toMatchObject({ code: 'SESSION_REQUIRED' })
+    for (const { token: session, cookie: held } of sessions) {
+      expect(
+        await s.db.query.session.findFirst({ where: (t, { eq }) => eq(t.token, session) }),
+      ).toBeUndefined()
+      await expect(
+        requireFreshSession({ auth: s.auth, db: s.db, headers: new Headers({ cookie: held }) }),
+      ).rejects.toMatchObject({ code: 'SESSION_REQUIRED' })
+    }
   })
 })
