@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { type Browser, expect, type Page, test } from '@playwright/test'
 import templateConfig from '../../../template.config.ts'
 import { hydrated, message } from './fixtures.ts'
+import { hasRouterLink } from './header-link.ts'
 import { enabledLocales, localePath } from './locales.ts'
 import {
   availableKinds,
@@ -210,20 +211,38 @@ test('站内进入时读取失败：读屏能听到失败提示，键盘重试�
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
 })
 
-// 只在页头用路由 Link 写定价链接时运行（模板的写法）；换成普通链接的项目点击即整页打开，不适用
 const HEADER = new URL('../src/features/marketing/site-header.tsx', import.meta.url)
-const routerLink =
-  existsSync(HEADER) && /<Link\s[^>]*to="\/pricing"/.test(readFileSync(HEADER, 'utf8'))
+/** 由模板生成的项目根目录有这个文件，页头可能换成了自己的写法 */
+const derived = existsSync(new URL('../../../.template-base.json', import.meta.url))
 
-test('点页头的定价链接是站内打开，不整页刷新', async ({ page }) => {
-  test.skip(!routerLink, '本项目页头的定价链接不是路由链接')
+test('认得出页头定价链接是不是路由链接，写法不同不影响', () => {
+  const header = (link: string, name = 'Link') =>
+    `import { ${name} } from '@tanstack/react-router'\nexport const Header = () => <nav>${link}</nav>`
+  for (const link of [
+    '<Link to="/pricing">x</Link>',
+    `<Link to={"/pricing"}>x</Link>`,
+    '<Link to={`/pricing`} className="a">x</Link>',
+    '<Link className={a > b ? c : d} to="/pricing" />',
+  ])
+    expect(hasRouterLink(header(link), '/pricing'), link).toBe(true)
+  expect(hasRouterLink(header('<Go to="/pricing" />', 'Link as Go'), '/pricing')).toBe(true)
+  for (const link of ['<a href="/pricing">x</a>', '<Link to="/blog">x</Link>'])
+    expect(hasRouterLink(header(link), '/pricing'), link).toBe(false)
+  expect(hasRouterLink('const Link = "a"; <Link to="/pricing" />', '/pricing')).toBe(false)
+})
+
+test('点页头的定价链接打开定价页；路由链接是站内打开，不整页刷新', async ({ page }) => {
   const [locale = ''] = enabledLocales
   const path = localePath(locale, '/pricing')
   await page.goto(localePath(locale, '/'))
   await hydrated(page)
+  const link = page.locator(`header a[href="${path}"]:visible`).first()
+  test.skip(derived && (await link.count()) === 0, '本项目的页头没有定价链接')
   await page.evaluate(() => Object.assign(window, { sameDocument: true }))
-  await page.locator(`header a[href="${path}"]:visible`).first().click()
+  await link.click()
   await expect(page).toHaveURL((url) => url.pathname === path)
   await expect(page.locator('[data-pricing-state]')).toBeVisible()
-  expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
+  // 模板的页头必须站内打开；生成的项目改成普通链接的，点击即整页打开，只核对到达
+  if (!derived || (existsSync(HEADER) && hasRouterLink(readFileSync(HEADER, 'utf8'), '/pricing')))
+    expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true)
 })

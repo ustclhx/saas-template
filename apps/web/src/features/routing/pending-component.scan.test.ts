@@ -31,9 +31,14 @@ function* walk(value: unknown): Generator<Node> {
 interface BabelPath {
   readonly node: Node
   readonly parentPath: BabelPath | null
-  readonly scope: { readonly bindings: Record<string, Binding> }
+  readonly scope: {
+    readonly bindings: Record<string, Binding>
+    getBinding(name: string): Binding | undefined
+  }
 }
 interface Binding {
+  /** 声明后没有再赋值 */
+  readonly constant: boolean
   readonly path: BabelPath
   readonly referencePaths: readonly BabelPath[]
 }
@@ -88,13 +93,92 @@ function usesExported(skeleton: Node, program: BabelPath): boolean {
   return false
 }
 
+const UNREADABLE =
+  '看不出这个路由有没有加载骨架：路由选项里有本文件之外的展开（`...x`）、改动过的对象、算出来的键，或整个选项来自函数或别的文件。把 pendingComponent 和 codeSplitGroupings 直接写在 createFileRoute 的选项里，并放在展开之后；没有骨架的写 pendingComponent: undefined'
+
+/** 去掉 `as const`、`satisfies …` 这类只影响类型的外层 */
+const unwrap = (node: unknown): Node | undefined =>
+  isNode(node) && /^TS(?:As|Satisfies|NonNull)Expression$/.test(node.type)
+    ? unwrap(node.expression)
+    : isNode(node)
+      ? node
+      : undefined
+
+/** 展开的内容：直接写的对象，或本文件里没改动过的对象变量；其他的认不出 */
+function spreadObject(argument: unknown, call: BabelPath): Node | undefined {
+  const value = unwrap(argument)
+  if (value?.type === 'ObjectExpression') return value
+  if (value?.type !== 'Identifier') return undefined
+  const binding = call.scope.getBinding(String(value.name))
+  // 只展开过或读过它的属性；给属性赋值、交给函数的都可能被改动
+  const untouched = binding?.referencePaths.every(
+    ({ parentPath }) =>
+      parentPath?.node.type === 'SpreadElement' ||
+      (parentPath?.node.type === 'MemberExpression' &&
+        parentPath.parentPath?.node.type !== 'AssignmentExpression'),
+  )
+  const init = binding?.constant && untouched ? unwrap(binding.path.node.init) : undefined
+  return init?.type === 'ObjectExpression' ? init : undefined
+}
+
+/** 实际生效的骨架（同名时后写的算）；认不出的展开或键之后没有再写明骨架时为 'unknown' */
+function effectiveSkeleton(options: Node, call: BabelPath): Node | 'unknown' | undefined {
+  let found: Node | 'unknown' | undefined
+  for (const property of options.properties as Node[]) {
+    const { type, key, computed, argument } = property
+    if (type === 'SpreadElement') {
+      const object = spreadObject(argument, call)
+      found = object ? (effectiveSkeleton(object, call) ?? found) : 'unknown'
+    } else if (isNode(key)) {
+      if (computed && key.type !== 'StringLiteral') found = 'unknown'
+      else if ((key.name ?? key.value) === 'pendingComponent') found = property
+    }
+  }
+  return found
+}
+
+/** 选项的值是拆包器换上的 `lazyRouteComponent(importer, …)` 时，importer 动态导入的地址 */
+function splitTarget({ value }: Node, output: string): unknown {
+  if (!isNode(value) || value.type !== 'CallExpression') return undefined
+  const [importer] = value.arguments as Node[]
+  const { program } = parseSync('output.tsx', output)
+  for (const statement of program.body as unknown as Node[]) {
+    if (statement.type !== 'VariableDeclaration') continue
+    for (const { id, init } of statement.declarations as Node[])
+      if ((id as Node).name === importer?.name && isNode(init) && isNode(init.body))
+        return init.body.type === 'ImportExpression' ? (init.body.source as Node).value : undefined
+  }
+  return undefined
+}
+
+const ROUTE_FACTORIES = new Set([
+  'createFileRoute',
+  'createRootRoute',
+  'createRootRouteWithContext',
+])
+
+/** 文件里有带选项的路由创建调用：`createFileRoute('/x')(…)`、`createRootRoute(…)` */
+const createsRoute = (code: string) =>
+  [...walk(parseSync('route.tsx', code).program)].some(({ type, callee, arguments: args }) => {
+    if (type !== 'CallExpression' || !isNode(callee) || (args as unknown[]).length === 0)
+      return false
+    const factory = callee.type === 'CallExpression' ? (callee.callee as Node) : callee
+    return (
+      ROUTE_FACTORIES.has(String(factory.name)) &&
+      (callee.type === 'CallExpression' || factory.name === 'createRootRoute')
+    )
+  })
+
 /**
- * 骨架留在路由表里，或与页面组件同组时为 true。选项对象由拆包器自己找，是否拆开看它的输出；
- * 写成方法的、直接被导出的骨架它都不拆。骨架用到的导出内容它会留在路由文件里，也算没拆出去。
+ * 骨架留在路由表里，或与页面组件同组时为 true；看不出有没有骨架时抛错。选项对象由拆包器自己找，
+ * 是否拆开看它给这个选项换上的动态导入：写成方法的、直接被导出的、展开进来的骨架它都不拆。
+ * 骨架用到的导出内容它会留在路由文件里，也算没拆出去。
  */
 function skeletonNotAlone(code: string): boolean {
-  let skeleton: Node | undefined
-  let exported = false
+  const result: { skeleton: Node | 'unknown' | undefined; exported: boolean } = {
+    skeleton: createsRoute(code) ? 'unknown' : undefined,
+    exported: false,
+  }
   const output = splitter.compileCodeSplitReferenceRoute({
     code,
     filename: 'route.tsx',
@@ -106,20 +190,26 @@ function skeletonNotAlone(code: string): boolean {
     compilerPlugins: [
       {
         name: 'pending-component-scan',
-        onRouteOptions(found: { routeOptions: Node; programPath: BabelPath }) {
-          skeleton = (found.routeOptions.properties as Node[]).find(
-            ({ key, computed }) =>
-              isNode(key) &&
-              ((!computed && key.name === 'pendingComponent') || key.value === 'pendingComponent'),
-          )
-          exported = skeleton !== undefined && usesExported(skeleton, found.programPath)
+        onRouteOptions(found: {
+          routeOptions: Node
+          programPath: BabelPath
+          callExpressionPath: BabelPath
+        }) {
+          const skeleton = effectiveSkeleton(found.routeOptions, found.callExpressionPath)
+          result.skeleton = skeleton
+          result.exported = isNode(skeleton) && usesExported(skeleton, found.programPath)
         },
       },
     ],
   })
+  const { skeleton, exported } = result
+  if (skeleton === 'unknown') throw new Error(UNREADABLE)
+  if (!isNode(skeleton)) return false
+  // 写明没有骨架
+  if (isNode(skeleton.value) && skeleton.value.name === 'undefined') return false
   // 骨架要独占一组：与页面组件同组时，网速慢就得等整页下载完才看得到它
-  const alone = /\?tsr-split=pendingComponent['"]/.test(output?.code ?? '')
-  return skeleton !== undefined && (exported || !alone)
+  const alone = splitTarget(skeleton, output?.code ?? '') === 'route.tsx?tsr-split=pendingComponent'
+  return exported || !alone
 }
 
 /** 拆包器生成的骨架分包：它回头从路由文件引入的内容（Route 除外）都留在路由表里 */
@@ -262,6 +352,50 @@ describe('路由的加载骨架不进每页都下载的路由表', () => {
     expect(skeletonNotAlone(route(skeleton, `${groups}, ${skeleton}`))).toBe(false)
   })
 
+  it('只看骨架这个选项的动态导入，代码里别处的相同文字不算', () => {
+    for (const text of [
+      'export const url = "asset?tsr-split=pendingComponent"\n',
+      "const other = () => import('route.tsx?tsr-split=pendingComponent')\nother()\n",
+    ])
+      expect(
+        skeletonNotAlone(
+          `${text}export const Route = createFileRoute('/x')({ component: Page, pendingComponent: () => <p /> })`,
+        ),
+        text,
+      ).toBe(true)
+  })
+
+  it('展开进来的骨架拆不出去，要报；看不出有没有骨架的写法直接报错', () => {
+    const groups = "codeSplitGroupings: [['component'], ['pendingComponent']]"
+    const route = (options: string, rest = '') =>
+      `${rest}\nexport const Route = createFileRoute('/x')({ ${options}, component: Page })`
+    const waiting = 'const waiting = { pendingComponent: () => <p /> }'
+    for (const [source, kept] of [
+      [route('...waiting', waiting), true],
+      [route(`${groups}, ...waiting`, waiting), true],
+      [route('...waiting', `${waiting} as const`), true],
+      [route('...outer', `${waiting}\nconst outer = { ...waiting }`), true],
+      [route('...{ pendingComponent: Skeleton }'), true],
+      [route('...shared', 'const shared = { ssr: false }'), false],
+      // 后写的覆盖先写的
+      [route(`${groups}, ...waiting, pendingComponent: Skeleton`, waiting), false],
+      [route(`${groups}, ...imported, pendingComponent: Skeleton`), false],
+      [route('...imported, pendingComponent: undefined'), false],
+      [route(`${groups}, pendingComponent: Skeleton, ...waiting`, waiting), true],
+    ] as const)
+      expect(skeletonNotAlone(source), source).toBe(kept)
+    for (const source of [
+      route('...imported', "import { imported } from './shared.ts'"),
+      route('...waitingOptions()'),
+      route('...(slow ? waiting : {})', waiting),
+      route('...late', 'const late = {}\nlate.pendingComponent = Skeleton'),
+      route('...late', 'const late = {}\nObject.assign(late, waiting)'),
+      route("['pending' + 'Component']: Skeleton"),
+      "export const Route = createFileRoute('/x')(routeOptions())",
+    ])
+      expect(() => skeletonNotAlone(source), source).toThrow(UNREADABLE)
+  })
+
   it('.ts 与 .tsx 路由都查，.lazy 与测试不查', () => {
     expect(
       ['a.ts', 'a.tsx', 'a.lazy.tsx', 'a.lazy.ts', 'a.test.ts', 'a.test.tsx', 'a.d.ts'].filter(
@@ -276,7 +410,13 @@ describe('路由的加载骨架不进每页都下载的路由表', () => {
     expect(existsSync(join(ROOT, 'apps/web/src/routes/index.tsx'))).toBe(true)
     expect(files.length).toBeGreaterThan(0)
     expect(
-      files.filter((file) => skeletonNotAlone(readFileSync(join(ROOT, file), 'utf8'))),
+      files.filter((file) => {
+        try {
+          return skeletonNotAlone(readFileSync(join(ROOT, file), 'utf8'))
+        } catch (error) {
+          throw new Error(`${file}：${error instanceof Error ? error.message : error}`)
+        }
+      }),
       "这些路由的加载骨架会随每个页面下载，或要等整页下载完才显示：在 createFileRoute 的选项里加 codeSplitGroupings: [['component'], ['pendingComponent'], ['errorComponent']]，骨架独占一组，把路由写了的组件都列进去；骨架不要从路由文件里导出，要共用就移到单独的文件",
     ).toEqual([])
   })

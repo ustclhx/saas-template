@@ -8,6 +8,7 @@ import { isPublicReadFunctionId } from '../../server/public-read-functions.ts'
 import type { WebRuntime } from '../../server/runtime.ts'
 import { templateConfig } from '../../server/template-config.ts'
 import { withAdminLocale } from './admin-locale.server.ts'
+import { NOT_FOUND_PATH } from './app-area.ts'
 import { localeRedirect, requestLocaleRouting } from './locale-url.ts'
 import { languageUrl, localeCookie, readCookie, usesAccountLocale } from './preference.ts'
 import { readRequestSession, withSessionCache } from './session.server.ts'
@@ -36,14 +37,18 @@ function localizeSiteRequest(
   // 单语言构建只使用 baseLocale，不读取账号或 Cookie，也不按 URL 自动跳转。
   if (!templateConfig.i18n.enabled) return paraglideMiddleware(request, next)
   // 多站点按 Host 选出站点（seo.linking.sites[].hosts／previewHost），按站点默认语言规范化；未匹配时按全局 i18n
-  const redirect = localeRedirect(
-    request,
-    requestLocaleRouting(
-      new URL(request.url),
-      templateConfig.i18n,
-      templateConfig.seo.linking.sites,
-    ),
-  )
+  // 守卫已改写成 404 的地址（gate.ts）直接渲染，不再跳转：站点默认语言与全局不同时，它的前缀会被当成多余的
+  const guarded = new URL(request.url).pathname.endsWith(NOT_FOUND_PATH)
+  const redirect = guarded
+    ? null
+    : localeRedirect(
+        request,
+        requestLocaleRouting(
+          new URL(request.url),
+          templateConfig.i18n,
+          templateConfig.seo.linking.sites,
+        ),
+      )
   if (redirect) return Promise.resolve(redirect)
   const url = new URL(request.url)
   // 认证端点可能修改会话；不读取、不缓存会话，也不改 Cookie。

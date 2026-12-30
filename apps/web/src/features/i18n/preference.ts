@@ -1,5 +1,6 @@
 import { cookieName, type Locale } from '../../paraglide/runtime.js'
-import { isAppAreaPath } from './app-area.ts'
+import { templateConfig } from '../../server/template-config.ts'
+import { isAppAreaPath, missingAppAreaPath } from './app-area.ts'
 
 /** 语言 Cookie 的有效期（秒） */
 export const LOCALE_COOKIE_MAX_AGE = 365 * 86400
@@ -34,7 +35,11 @@ export function languageUrl(request: Request): URL {
   if (referer) {
     try {
       const source = new URL(referer)
-      if (source.origin === url.origin) return source
+      if (source.origin === url.origin) {
+        // 来源是带前缀的应用区地址（404 页面）时，与该页面用同一种语言
+        const missing = missingAppAreaPath(source.pathname, templateConfig.i18n)
+        return missing ? new URL(missing, source) : source
+      }
     } catch {
       /* 非法外部头忽略，按 Cookie / 默认语言处理 */
     }

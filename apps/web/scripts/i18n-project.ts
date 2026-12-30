@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { type CompilerOptions, compile, paraglideVitePlugin } from '@inlang/paraglide-js'
 import { EMAIL_LOCALES } from '@saas/email/queue'
 import type { Plugin } from 'vite'
-import { localePrefix, localeUrlPatterns } from '../src/features/i18n/locale-url.ts'
+import { localeUrlPatterns } from '../src/features/i18n/locale-url.ts'
 
 export interface I18nConfig {
   readonly enabled?: boolean
@@ -204,12 +204,6 @@ export function paraglideOptions(
     enabled = typeof third === 'boolean' ? third : true
     i18n = fourth ?? (enabled ? readInlangI18n(root) : undefined)
   }
-  const prefixed =
-    enabled && i18n
-      ? activeLocales(i18n)
-          .filter((locale) => locale !== i18n.defaultLocale)
-          .map(localePrefix)
-      : []
   return {
     project: join(root, 'project.inlang'),
     outdir: join(root, 'src/paraglide'),
@@ -226,22 +220,10 @@ export function paraglideOptions(
           }),
         }
       : {}),
-    routeStrategies: [
-      ...(enabled ? [...appAreaPrefixes, '/_serverFn'] : []).map((prefix) => ({
-        match: `${prefix}/:path(.*)?`,
-        strategy: ['cookie' as const, 'baseLocale' as const],
-      })),
-      // 带前缀的应用区地址（没有这样的页面）按前缀取语言：Paraglide 会去掉前缀再比一次，不写这条就按 Cookie，
-      // 浏览器会把服务端返回的 404 页面换成另一种语言
-      ...(prefixed.length > 0
-        ? [
-            {
-              match: `/:locale(${prefixed.join('|')})/:path(.*)?`,
-              strategy: ['url' as const, 'baseLocale' as const],
-            },
-          ]
-        : []),
-    ],
+    routeStrategies: (enabled ? [...appAreaPrefixes, '/_serverFn'] : []).map((prefix) => ({
+      match: `${prefix}/:path(.*)?`,
+      strategy: ['cookie', 'baseLocale'],
+    })),
   }
 }
 
