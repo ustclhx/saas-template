@@ -36,7 +36,6 @@ export async function createWebStepUp(runtime: WebRuntime) {
         appName: brand.appName,
         appUrl: brand.appUrl,
         resolveLocale: userLocaleByEmail(runtime.db),
-        invitationPath: null,
       })(email)
     },
   })

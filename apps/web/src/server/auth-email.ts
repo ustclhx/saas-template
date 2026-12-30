@@ -26,15 +26,14 @@ import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
  *     appName: config.app.name,
  *     appUrl: env.APP_URL,
  *     resolveLocale: userLocaleByEmail(db),
- *     invitationPath,
  *   }),
  * })
  * ```
  */
 
-/** 接受邀请页面的地址；`path` 是带语言前缀的站内路径 */
-export function invitationUrl(appUrl: string, invitationId: string, path: string): string {
-  const url = new URL(path, appUrl)
+/** 接受邀请页面的地址（页面在 tasks.md 4.5 实现） */
+export function invitationUrl(appUrl: string, invitationId: string): string {
+  const url = new URL('/accept-invitation', appUrl)
   url.searchParams.set('id', invitationId)
   return url.toString()
 }
@@ -48,21 +47,12 @@ export interface QueueAuthEmailSenderOptions {
   readonly appUrl: string
   /** 按收件人邮箱查语言（`user.locale`）；不提供或查不到时用默认语言 */
   readonly resolveLocale?: (email: string) => Promise<string | null | undefined>
-  /**
-   * 收件人语言对应的接受邀请页面（features/auth/invitation-path.ts）；不发邀请邮件的入口传 null。
-   * 由调用方传入：后台重新验证也用本模块，后台代码不能引用站点语言（scripts/check-admin-copy.mjs）。
-   */
-  readonly invitationPath: ((locale: string | null) => string) | null
 }
 
 export function createQueueAuthEmailSender(options: QueueAuthEmailSenderOptions): SendAuthEmail {
   return async (email) => {
+    const { template, props } = toTemplate(email, options.appUrl)
     const locale = (await options.resolveLocale?.(email.to)) ?? null
-    const { template, props } = toTemplate(
-      email,
-      options.appUrl,
-      options.invitationPath?.(locale) ?? null,
-    )
     const message = {
       v: EMAIL_QUEUE_MESSAGE_VERSION,
       template,
@@ -86,11 +76,7 @@ type TemplateMessage = {
 }[EmailTemplateName]
 
 /** `AuthEmail` → 模板名与 props */
-export function toTemplate(
-  email: AuthEmail,
-  appUrl: string,
-  invitationPath: string | null,
-): TemplateMessage {
+export function toTemplate(email: AuthEmail, appUrl: string): TemplateMessage {
   switch (email.type) {
     case 'verify-email':
       return { template: 'verify-email', props: { url: email.url } }
@@ -124,11 +110,10 @@ export function toTemplate(
       if (email.role !== 'owner' && email.role !== 'admin' && email.role !== 'member') {
         throw new TypeError(`Unsupported invitation role: ${email.role}`)
       }
-      if (invitationPath === null) throw new TypeError('This sender does not send invitations')
       return {
         template: 'workspace-invitation',
         props: {
-          url: invitationUrl(appUrl, email.invitationId, invitationPath),
+          url: invitationUrl(appUrl, email.invitationId),
           workspaceName: email.workspaceName,
           inviterName: email.inviterName,
           role: email.role,

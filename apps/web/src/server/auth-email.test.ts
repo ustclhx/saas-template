@@ -16,7 +16,6 @@ function setup(resolveLocale?: (email: string) => Promise<string | null>) {
     },
     appName: 'MyApp',
     appUrl: APP_URL,
-    invitationPath: (locale) => (locale ? `/${locale}/accept-invitation` : '/accept-invitation'),
     ...(resolveLocale && { resolveLocale }),
   })
   return { sent, sendEmail }
@@ -116,7 +115,7 @@ describe('toTemplate', () => {
       },
     ],
   ])('%o', (email, expected) => {
-    expect(toTemplate(email, APP_URL, '/accept-invitation')).toEqual(expected)
+    expect(toTemplate(email, APP_URL)).toEqual(expected)
   })
 
   it('不支持的邀请角色不发邮件', () => {
@@ -128,27 +127,10 @@ describe('toTemplate', () => {
       inviterName: 'Alice',
       role: 'unknown',
     }
-    expect(() => toTemplate(email, APP_URL, '/accept-invitation')).toThrow(
-      'Unsupported invitation role: unknown',
-    )
+    expect(() => toTemplate(email, APP_URL)).toThrow('Unsupported invitation role: unknown')
   })
 
   it('邀请链接对 ID 编码', () => {
-    expect(invitationUrl(`${APP_URL}/`, 'a/b', '/accept-invitation')).toBe(
-      `${APP_URL}/accept-invitation?id=a%2Fb`,
-    )
-  })
-
-  it('邀请链接用收件人语言对应的页面', async () => {
-    const { sent, sendEmail } = setup(async () => 'zh')
-    await sendEmail({
-      type: 'invitation',
-      to: 'a@example.com',
-      invitationId: 'inv-1',
-      workspaceName: 'Acme',
-      inviterName: 'Alice',
-      role: 'member',
-    })
-    expect(sent[0]?.body.props).toMatchObject({ url: `${APP_URL}/zh/accept-invitation?id=inv-1` })
+    expect(invitationUrl(`${APP_URL}/`, 'a/b')).toBe(`${APP_URL}/accept-invitation?id=a%2Fb`)
   })
 })
