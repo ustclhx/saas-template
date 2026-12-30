@@ -78,12 +78,10 @@ export function languageOptions({
   alternates: PageAlternates
   appArea: boolean
 }): LanguageOption[] {
-  if (appArea)
-    return locales.map((value) => ({ locale: value, href: pathname, current: value === locale }))
-  if (alternates === null)
+  if (appArea || alternates === null)
     return locales.map((value) => ({
       locale: value,
-      href: localizeHref(pathname, { locale: value }),
+      href: appArea ? pathname : localizeHref(pathname, { locale: value }),
       current: value === locale,
     }))
   return locales.flatMap((value) => {

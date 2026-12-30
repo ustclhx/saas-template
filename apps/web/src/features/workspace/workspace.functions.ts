@@ -15,7 +15,7 @@ import {
   workspaceInvitations,
   workspaceMembers,
 } from '../../server/workspace-data.ts'
-import { loginReturnHref } from '../auth/login-href.ts'
+import { invitationLoginHref } from '../auth/login-href.ts'
 import { checkDailyCredits } from '../credits/daily.server.ts'
 
 export const getWorkspacePage = createServerFn({ method: 'GET' })
@@ -79,9 +79,7 @@ export const getInvitationPage = createServerFn({ method: 'GET' })
       }
     } catch (error) {
       if (error instanceof AppError)
-        throw redirect({
-          href: loginReturnHref(getLocale(), `/accept-invitation?id=${data.id}`),
-        })
+        throw redirect({ href: invitationLoginHref(getLocale(), data.id) })
       throw error
     }
   })

@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { PERSONAL_WORKSPACE_NAME } from '@saas/auth'
 import templateConfig from '../../../template.config.ts'
+import { SIGNED_IN_KEY } from '../src/features/i18n/home-locale.ts'
 import {
   APP_URL,
+  emailCode,
   emailLink,
   fixtureDb,
+  hydrated,
   login,
   loginOtp,
   message,
+  register,
   seedWorkspaceSeats,
   simulateClientIp,
   verifyInvitation,
 } from './fixtures.ts'
+import { enabledLocales, localePath } from './locales.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { switchWorkspace } from './workspace-switch.ts'
@@ -268,3 +273,274 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   await expect(page.getByRole('form', { name: message('workspace_invite_form') })).toHaveCount(0)
   await expect(page.getByText('Browser Team', { exact: true })).toHaveCount(0)
 })
+
+/** 直接写库造一份待接受的团队邀请；页面上建团队、发邀请由上面的用例覆盖 */
+async function insertInvitation(email: string) {
+  const sql = fixtureDb()
+  const [inviter, team, id] = [randomUUID(), randomUUID(), randomUUID()]
+  const slug = `invited-${team.slice(0, 8)}`
+  try {
+    await sql`insert into "user" (id, name, email, email_verified, created_at, updated_at) values (${inviter}, 'Inviter', ${`inviter-${team}@example.com`}, true, now(), now())`
+    await sql`insert into organization (id, name, slug, created_at, is_personal) values (${team}, 'Invited Team', ${slug}, now(), false)`
+    await sql`insert into member (id, organization_id, user_id, role, created_at) values (${randomUUID()}, ${team}, ${inviter}, 'owner', now())`
+    await sql`insert into invitation (id, organization_id, email, role, status, expires_at, inviter_id) values (${id}, ${team}, ${email}, 'member', 'pending', now() + interval '1 day', ${inviter})`
+  } finally {
+    await sql.end()
+  }
+  await seedWorkspaceSeats(slug)
+  return { slug, id }
+}
+
+/** 注册一个邮箱已验证的账号（此时已登录），再给它一份待接受的邀请 */
+async function invitedAccount(page: Page) {
+  const email = `invited-${randomUUID()}@example.com`
+  await register(page, email)
+  const sql = fixtureDb()
+  try {
+    await sql`update "user" set email_verified = true where email = ${email}`
+  } finally {
+    await sql.end()
+  }
+  return { email, invitation: await insertInvitation(email) }
+}
+
+const relativeUrl = (page: Page) => page.url().slice(new URL(page.url()).origin.length)
+
+for (const locale of enabledLocales) {
+  const invitationPage = (id: string) => localePath(locale, `/accept-invitation?id=${id}`)
+  const text = (key: string) => message(key, locale)
+
+  /** 打开邀请，等到同一语言、带着这份邀请的登录页 */
+  async function openInvitation(page: Page, id: string) {
+    await page.goto(invitationPage(id))
+    await expect
+      .poll(() => relativeUrl(page))
+      .toBe(localePath(locale, `/login?redirect=${encodeURIComponent(invitationPage(id))}`))
+    await hydrated(page)
+  }
+
+  /** 邀请页显示这份邀请；开着团队空间时接受它并进入团队 */
+  async function accept(page: Page, { slug, id }: { slug: string; id: string }) {
+    await expect.poll(() => relativeUrl(page)).toBe(invitationPage(id))
+    await expect(page.locator('html')).toHaveAttribute('lang', locale)
+    await expect(page.getByText('Invited Team', { exact: false })).toBeVisible()
+    if (!templateConfig.tenancy.multiTenant) return
+    await hydrated(page)
+    await page.getByRole('button', { name: text('auth_accept_invitation'), exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/app/${slug}$`))
+  }
+
+  test(`没注册的收件人从邀请去注册，验证邮箱后接受同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailPassword, 'auth.emailPassword 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await insertInvitation(email)
+    await openInvitation(page, invitation.id)
+    await page.getByRole('link', { name: text('auth_sign_up'), exact: true }).click()
+    const form = page.getByRole('form', { name: text('auth_create_an_account') })
+    await form.getByLabel(text('auth_name'), { exact: true }).fill('Invited Member')
+    await form.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await form.getByLabel(text('auth_password'), { exact: true }).fill('correct-horse-battery')
+    await form.getByRole('button', { name: text('auth_create_account') }).click()
+    if (templateConfig.auth.requireEmailVerification) {
+      // 注册后还没登录：验证邮件先到结果页，「继续」回到邀请
+      await page.goto(await emailLink(email))
+      await page.getByRole('link', { name: text('auth_continue'), exact: true }).click()
+    } else {
+      // 注册即登录：直接回到邀请，在邀请页验证邮箱
+      await expect
+        .poll(() => relativeUrl(page), { timeout: 15_000 })
+        .toBe(invitationPage(invitation.id))
+      await hydrated(page)
+      await page.getByRole('button', { name: text('auth_send_verification_email') }).click()
+      await expect(page.getByRole('status')).toBeVisible()
+      await page.goto(await emailLink(email))
+    }
+    await accept(page, invitation)
+  })
+
+  test(`没注册的收件人从邀请用邮箱验证码登录，直接回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailOtp, 'auth.emailOtp 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await insertInvitation(email)
+    await openInvitation(page, invitation.id)
+    if (templateConfig.auth.emailPassword)
+      await page.getByRole('button', { name: text('auth_sign_in_with_email_code') }).click()
+    await page.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await page.getByRole('button', { name: text('auth_send_code') }).click()
+    await page
+      .getByRole('textbox', { name: text('auth_verification_code'), exact: true })
+      .fill(await emailCode(email))
+    await page.getByRole('button', { name: text('auth_sign_in'), exact: true }).click()
+    await accept(page, invitation)
+  })
+
+  test(`没注册的收件人从邀请用登录链接，直接回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.magicLink, 'auth.magicLink 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await insertInvitation(email)
+    await openInvitation(page, invitation.id)
+    if (templateConfig.auth.emailPassword || templateConfig.auth.emailOtp)
+      await page.getByRole('button', { name: text('auth_sign_in_with_magic_link') }).click()
+    await page.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await page.getByRole('button', { name: text('auth_send_magic_link') }).click()
+    await expect(page.getByRole('status')).toBeVisible()
+    await page.goto(await emailLink(email, 'magic-link'))
+    await accept(page, invitation)
+  })
+
+  test(`从邀请去找回密码，重置后登录回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailPassword, 'auth.emailPassword 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const { invitation, email } = await invitedAccount(page)
+    await page.context().clearCookies()
+    await openInvitation(page, invitation.id)
+    const kept = `redirect=${encodeURIComponent(invitationPage(invitation.id))}`
+    const forgot = localePath(locale, `/forgot-password?${kept}`)
+    await page.getByRole('link', { name: text('auth_forgot_password_link'), exact: true }).click()
+    await expect.poll(() => relativeUrl(page)).toBe(forgot)
+    // 地址先变、页面后换：在找回密码的表单里填，免得填进还没换掉的登录页
+    const request = page.getByRole('form', { name: text('auth_reset_your_password') })
+    await request.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await request.getByRole('button', { name: text('auth_send_reset_link') }).click()
+    await expect(page.getByRole('status')).toBeVisible()
+    const link = await emailLink(email, 'reset-password')
+
+    // 链接失效：重新申请仍带着邀请
+    await page.goto(link.replace(/reset-password\/[^?]+/, 'reset-password/invalid'))
+    await expect
+      .poll(() => relativeUrl(page))
+      .toBe(localePath(locale, `/reset-password?${kept}&error=INVALID_TOKEN`))
+    await page.getByRole('link', { name: text('auth_request_a_new_link'), exact: true }).click()
+    await expect.poll(() => relativeUrl(page)).toBe(forgot)
+
+    await page.goto(link)
+    await hydrated(page)
+    for (const key of ['auth_new_password', 'auth_confirm_new_password'])
+      await page.getByLabel(text(key), { exact: true }).fill('another-horse-battery')
+    await page.getByRole('button', { name: text('auth_update_password') }).click()
+    await page.getByRole('link', { name: text('auth_sign_in'), exact: true }).click()
+    const form = page.getByRole('form', { name: text('auth_sign_in_with_password') })
+    await form.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await form.getByLabel(text('auth_password'), { exact: true }).fill('another-horse-battery')
+    await form.getByRole('button', { name: text('auth_sign_in'), exact: true }).click()
+    await accept(page, invitation)
+  })
+
+  for (const other of enabledLocales.filter((value) => value !== locale)) {
+    test(`带着邀请的各页切换语言：${locale} → ${other}`, async ({ page }) => {
+      test.setTimeout(120_000)
+      await simulateClientIp(page)
+      await stubTurnstile(page)
+      const { invitation } = await invitedAccount(page)
+      const requests: string[] = []
+      page.on('request', (request) => requests.push(request.url()))
+      const invited = (language: string) =>
+        `redirect=${encodeURIComponent(localePath(language, `/accept-invitation?id=${invitation.id}`))}`
+      const results: Record<string, string> = {}
+      const expected: Record<string, string> = {}
+      for (const [path, from, to] of [
+        ['/accept-invitation', `id=${invitation.id}`, `id=${invitation.id}`],
+        ['/login', invited(locale), invited(other)],
+        [
+          '/login',
+          `${invited(locale)}&error=TOKEN_EXPIRED`,
+          `${invited(other)}&error=TOKEN_EXPIRED`,
+        ],
+        ['/register', invited(locale), invited(other)],
+        ['/forgot-password', invited(locale), invited(other)],
+        ['/verify-email', invited(locale), invited(other)],
+        // 不带错误码的话，验证失败会变成验证成功
+        ['/verify-email', 'error=TOKEN_EXPIRED', 'error=TOKEN_EXPIRED'],
+        // 重置令牌不随切换语言再发一次
+        ['/reset-password', `${invited(locale)}&token=SECRET-TOKEN`, invited(other)],
+      ] as const) {
+        await page.goto(localePath(locale, `${path}?${from}`))
+        await hydrated(page)
+        requests.length = 0
+        await page.getByRole('button', { name: text('i18n_language'), exact: true }).click()
+        await page
+          .getByRole('menuitem')
+          .and(page.locator(`[hreflang="${other}"]`))
+          .click()
+        await expect(page.locator('html')).toHaveAttribute('lang', other)
+        await hydrated(page)
+        results[`${path}?${from}`] = relativeUrl(page)
+        expected[`${path}?${from}`] = localePath(other, `${path}?${to}`)
+        expect(requests.filter((url) => url.includes('SECRET-TOKEN'))).toEqual([])
+        if (path === '/accept-invitation') {
+          await expect.soft(page.getByText('Invited Team', { exact: false })).toBeVisible()
+          await page.context().clearCookies()
+        }
+      }
+      expect(results).toEqual(expected)
+    })
+
+    test(`登录过的人在重置密码页操作、切换语言，令牌只用来重置密码：${locale} → ${other}`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000)
+      const token = 'SECRET-TOKEN'
+      const { invitation } = await invitedAccount(page)
+      // 进过工作台才算登录过：等它写下登录标记
+      await page.goto('/app')
+      await page.waitForFunction((key) => localStorage.getItem(key), SIGNED_IN_KEY)
+      const invited = (language: string) =>
+        `redirect=${encodeURIComponent(localePath(language, `/accept-invitation?id=${invitation.id}`))}`
+      const address = localePath(locale, `/reset-password?${invited(locale)}&token=${token}`)
+      // 直接记浏览器实际发出的请求与请求头：页面跳走后，Playwright 的 allHeaders() 等不到已取消请求的头
+      const sent = new Map<string, { name: string; text: string }>()
+      const headers: { id: string; text: string }[] = []
+      const saves: string[] = []
+      const network = await page.context().newCDPSession(page)
+      network.on('Network.requestWillBeSent', ({ requestId, request }) => {
+        const { pathname } = new URL(request.url)
+        sent.set(requestId, {
+          name: `${request.method} ${pathname}`,
+          text: request.url + (request.postData ?? ''),
+        })
+        if (request.method === 'POST' && pathname.startsWith('/_serverFn/')) saves.push(requestId)
+      })
+      network.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers: values }) =>
+        headers.push({ id: requestId, text: JSON.stringify(values) }),
+      )
+      await network.send('Network.enable')
+      await page.goto(address)
+      await hydrated(page)
+      // 提交：令牌只在请求体里；链接悬停会预取下一页
+      for (const key of ['auth_new_password', 'auth_confirm_new_password'])
+        await page.getByLabel(text(key), { exact: true }).fill('another-horse-battery')
+      await page.getByRole('button', { name: text('auth_update_password') }).click()
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.getByRole('link', { name: text('auth_back_to_sign_in'), exact: true }).hover()
+
+      // 登录过的人切换语言先保存到账号，再打开新语言的页面
+      await page.getByRole('button', { name: text('i18n_language'), exact: true }).click()
+      await page
+        .getByRole('menuitem')
+        .and(page.locator(`[hreflang="${other}"]`))
+        .click()
+      await expect(page.locator('html')).toHaveAttribute('lang', other)
+      await hydrated(page)
+      expect(relativeUrl(page)).toBe(localePath(other, `/reset-password?${invited(other)}`))
+
+      const saved = headers.find(({ id }) => id === saves[0])
+      const { Referer: referer } = JSON.parse(saved?.text ?? '{}')
+      expect(new URL(referer).pathname).toBe(localePath(locale, '/reset-password'))
+      expect(headers.filter(({ text }) => text.includes(token))).toEqual([])
+      expect(
+        [...sent.values()].filter(({ text }) => text.includes(token)).map(({ name }) => name),
+      ).toEqual([`GET ${localePath(locale, '/reset-password')}`, 'POST /api/auth/reset-password'])
+    })
+  }
+}

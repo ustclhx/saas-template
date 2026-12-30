@@ -275,7 +275,10 @@ for (const [name, address] of [
     })
     await navigateToPricing(page)
     await expect.poll(() => serverFns.length).toBeGreaterThan(0)
-    for (const referer of serverFns) expect(new URL(referer ?? '').pathname).not.toBe('/')
+    for (const referer of serverFns) {
+      expect(new URL(referer ?? '').pathname).not.toBe('/')
+      expect(referer).not.toContain(TOKEN)
+    }
     expect(script.requests).toBe(0)
     expect(clarity.requests).toBe(0)
 

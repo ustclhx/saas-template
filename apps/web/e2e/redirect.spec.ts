@@ -14,8 +14,9 @@ import { defaultLocale, localePath, otherLocales } from './locales.ts'
 import { stubTurnstile } from './turnstile.ts'
 
 const invitation = '/accept-invitation?id=01900000-0000-7000-8000-000000000001'
+const invitations = [invitation, ...otherLocales.map((locale) => localePath(locale, invitation))]
 for (const redirect of [
-  invitation,
+  ...invitations,
   'https://evil.example',
   '//evil.example',
   `${invitation}&next=https://evil.example`,
@@ -32,7 +33,7 @@ for (const redirect of [
     await page.goto(`/login?redirect=${encodeURIComponent(redirect)}`)
     await page.getByRole('button', { name: 'Continue with Google' }).click()
     await expect(page).toHaveURL(/error=ACCESS_DENIED/)
-    expect(callback).toBe(redirect === invitation ? invitation : '/app')
+    expect(callback).toBe(invitations.includes(redirect) ? redirect : '/app')
   })
 }
 

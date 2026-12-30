@@ -77,7 +77,7 @@ export function withSecurityHeaders(headers: HeadersInit, options: SecurityHeade
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     // 站内跳转也只带域名：地址里可能有令牌（分享页、重置密码、邀请等），下一页的统计脚本会读 document.referrer。
-    // 需要完整来源的只有服务端函数，在 start.ts 单独指定。
+    // 需要完整来源的只有服务端函数，在 server-fn-fetch.ts 单独指定。
     'Referrer-Policy': 'strict-origin',
     'Content-Security-Policy-Report-Only': contentSecurityPolicy(options),
   }

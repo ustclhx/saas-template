@@ -19,6 +19,16 @@ export function loginReturnHref(locale: Locale, destination: string): string {
   return loginHref(locale, `/login?redirect=${encodeURIComponent(destination)}`)
 }
 
+/** 接受空间邀请的页面地址，带本页语言 */
+export function invitationHref(locale: Locale, id: string): string {
+  return loginHref(locale, `/accept-invitation?id=${id}`)
+}
+
+/** 未登录打开邀请时的登录页地址：登录后回到同一语言的邀请页 */
+export function invitationLoginHref(locale: Locale, id: string): string {
+  return loginReturnHref(locale, invitationHref(locale, id))
+}
+
 /** 登录页地址的长度上限：原地址编进去后更长，太长时响应头或下一跳请求会超过服务器限制 */
 const MAX_LOGIN_HREF = 2000
 

@@ -11,12 +11,13 @@ import {
   Separator,
   touchHitYClass,
 } from '@saas/ui'
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useState } from 'react'
 import { m } from '../../paraglide/messages.js'
 import { templateConfig } from '../../server/template-config.ts'
 import { LanguageControls } from '../i18n/language-controls.tsx'
 import { ThemeToggle } from '../theme/theme-toggle.tsx'
+import { languageQuery } from './language-query.ts'
 
 /** 不导入 LOCAL_DEMO、说明也不抽成共用组件：打包器分块前只按本文件的常量删代码，抽出去会在正式产物里留下文件。标记供 scripts/check-demo-artifact.mjs 识别 */
 const demo = typeof __LOCAL_DEMO__ === 'string'
@@ -35,6 +36,7 @@ export function AuthLayout({
 }) {
   const [hydrated, setHydrated] = useState(false)
   useEffect(() => setHydrated(true), [])
+  const search = useLocation({ select: (location) => location.searchStr })
   return (
     <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/40 px-4 py-8">
       {/* 应用名取模板配置，作为回到首页的出口；不是标题，页面只保留卡片内一个 h1 */}
@@ -70,7 +72,13 @@ export function AuthLayout({
       </Card>
       {/* 控件随卡片排版，窄屏和较矮视口下都不会遮挡页脚链接。 */}
       <footer className="flex w-full max-w-sm flex-wrap items-center justify-between gap-3">
-        {templateConfig.i18n.enabled && <LanguageControls placement="inline" />}
+        {templateConfig.i18n.enabled && (
+          <LanguageControls
+            placement="bare"
+            className="rounded-md bg-background px-3 py-1.5 shadow-xs"
+            query={(locale) => languageQuery(search, locale)}
+          />
+        )}
         <ThemeToggle className="ml-auto" />
       </footer>
     </main>

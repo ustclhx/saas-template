@@ -21,7 +21,7 @@ import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { TwoFactorSignIn } from '../../features/auth/two-factor-sign-in.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
-import { useVisitorHints } from '../../features/auth/visitor-hints.ts'
+import { useInvitationSearch, useVisitorHints } from '../../features/auth/visitor-hints.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
@@ -159,7 +159,9 @@ function enabledModes(options: AuthUiOptions): Mode[] {
 
 function LoginPage() {
   const options = Route.useLoaderData()
-  const { lastMethod, error: callbackError } = useVisitorHints(options, Route.useSearch().error)
+  const search = Route.useSearch()
+  const { lastMethod, error: callbackError } = useVisitorHints(options, search.error)
+  const invitation = useInvitationSearch(options, search.redirect)
   const modes = enabledModes(options)
   // 上次用邮箱类方式登录时默认展开该方式；OAuth 在按钮上标出。访客自己选过之后只看访客的选择
   const lastMode = lastMethod ? LAST_METHOD_MODE[lastMethod] : undefined
@@ -192,7 +194,7 @@ function LoginPage() {
         options.emailPassword ? (
           <p>
             {COPY.noAccount}{' '}
-            <Link to="/register" className={authLinkClassName}>
+            <Link to="/register" search={invitation} className={authLinkClassName}>
               {COPY.register}
             </Link>
           </p>
@@ -223,6 +225,7 @@ function LoginPage() {
         <PasswordSignIn
           siteKey={options.turnstileSiteKey}
           start={passwordStart}
+          invitation={invitation}
           onTwoFactor={setSecondStepFor}
         />
       ) : null}
@@ -258,10 +261,12 @@ interface PasswordStart {
 function PasswordSignIn({
   siteKey,
   start,
+  invitation,
   onTwoFactor,
 }: {
   siteKey: string | null
   start: PasswordStart
+  invitation: { redirect?: string }
   onTwoFactor: (email: string) => void
 }) {
   const turnstile = useTurnstile(siteKey, 'sign-in')
@@ -313,6 +318,7 @@ function PasswordSignIn({
         <div className="-mt-2 flex justify-end">
           <Link
             to="/forgot-password"
+            search={invitation}
             className="pointer-coarse:relative text-muted-foreground text-body underline-offset-4 hover:text-foreground hover:underline pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:min-h-11"
           >
             {COPY.forgotPassword}

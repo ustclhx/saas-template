@@ -10,6 +10,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../../features/auth/errors.ts'
+import { invitationSearch } from '../../features/auth/visitor-hints.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
@@ -75,18 +76,21 @@ export const Route = createFileRoute('/(auth)/reset-password')({
     compactSearch({
       token: optionalString(search.token),
       error: optionalString(search.error),
+      // 从邀请来重置密码的人（session-end.ts 的 mailReturnURL）
+      redirect: optionalString(search.redirect),
     }),
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: ResetPasswordPage,
 })
 
 function ResetPasswordPage() {
-  const { token, error } = Route.useSearch()
+  const { token, error, redirect } = Route.useSearch()
+  const invitation = invitationSearch(redirect)
   return (
     <AuthLayout
       title={COPY.title}
       footer={
-        <Link to="/login" className={authLinkClassName}>
+        <Link to="/login" search={invitation} className={authLinkClassName}>
           {COPY.backToLogin}
         </Link>
       }
@@ -95,17 +99,25 @@ function ResetPasswordPage() {
         <>
           <FormAlert message={authErrorMessage(error ?? 'INVALID_TOKEN')} />
           <Button asChild variant="outline">
-            <Link to="/forgot-password">{COPY.requestNewLink}</Link>
+            <Link to="/forgot-password" search={invitation}>
+              {COPY.requestNewLink}
+            </Link>
           </Button>
         </>
       ) : (
-        <ResetPasswordForm token={token} />
+        <ResetPasswordForm token={token} invitation={invitation} />
       )}
     </AuthLayout>
   )
 }
 
-function ResetPasswordForm({ token }: { token: string }) {
+function ResetPasswordForm({
+  token,
+  invitation,
+}: {
+  token: string
+  invitation: { redirect?: string }
+}) {
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const form = useAppForm({
@@ -129,7 +141,9 @@ function ResetPasswordForm({ token }: { token: string }) {
       <>
         <StatusAlert>{COPY.done}</StatusAlert>
         <Button asChild>
-          <Link to="/login">{COPY.signIn}</Link>
+          <Link to="/login" search={invitation}>
+            {COPY.signIn}
+          </Link>
         </Button>
       </>
     )

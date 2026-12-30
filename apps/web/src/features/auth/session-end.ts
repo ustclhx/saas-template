@@ -4,6 +4,7 @@ import { m } from '../../paraglide/messages.js'
 import { getLocale, type Locale } from '../../paraglide/runtime.js'
 import { BANNED_ERROR, isLoginRedirect, loginHref, loginReturnHref } from './login-href.ts'
 import {
+  invitationDestination,
   requestedDestination,
   signInCallbackURL,
   signInDestination,
@@ -20,6 +21,18 @@ export function signInErrorURL(): string {
   const hash = signInCallbackURL().slice(signInDestination(search).length)
   const locale = getLocale()
   return `${destination === null ? loginHref(locale) : loginReturnHref(locale, destination)}${hash}`
+}
+
+/**
+ * 验证邮箱、重置密码邮件里的回跳地址（结果页）：与本页同一种语言，从邀请来的带上邀请，办完后接着接受。
+ * 只带合格的邀请（invitationDestination），其他登录后去处不进邮件。
+ */
+export function mailReturnURL(path: '/verify-email' | '/reset-password'): string {
+  const invitation = invitationDestination(
+    new URLSearchParams(window.location.search).get('redirect'),
+  )
+  const query = invitation ? `?redirect=${encodeURIComponent(invitation)}` : ''
+  return loginHref(getLocale(), `${path}${query}`)
 }
 
 /** 会话失效时按本页语言整页转到登录页（登录后回到本页同一节），返回跳转前显示的提示 */
