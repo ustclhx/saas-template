@@ -3,6 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { AuthLayout, FormAlert, StatusAlert } from '../../features/auth/auth-layout.tsx'
 import { authErrorMessage } from '../../features/auth/errors.ts'
 import { AFTER_SIGN_IN_PATH } from '../../features/auth/sign-in-destination.ts'
+import { invitationSearch } from '../../features/auth/visitor-hints.ts'
 import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
@@ -41,20 +42,25 @@ export const Route = createFileRoute('/(auth)/verify-email')({
   validateSearch: (search: Record<string, unknown>) =>
     compactSearch({
       error: optionalString(search.error),
+      // 从邀请来注册的人（session-end.ts 的 verifyEmailURL）
+      redirect: optionalString(search.redirect),
     }),
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: VerifyEmailPage,
 })
 
 function VerifyEmailPage() {
-  const { error } = Route.useSearch()
+  const { error, redirect } = Route.useSearch()
+  const invitation = invitationSearch(redirect)
   if (error) {
     return (
       <AuthLayout title={COPY.failureTitle}>
         <FormAlert message={authErrorMessage(error)} />
         <p className="text-muted-foreground text-body">{COPY.failureHint}</p>
         <Button asChild variant="outline">
-          <Link to="/login">{COPY.signIn}</Link>
+          <Link to="/login" search={invitation}>
+            {COPY.signIn}
+          </Link>
         </Button>
       </AuthLayout>
     )
@@ -64,7 +70,7 @@ function VerifyEmailPage() {
       <StatusAlert>{COPY.success}</StatusAlert>
       {/* /app 由 p1-workspace 实现，尚不在路由树中，用普通链接整页跳转 */}
       <Button asChild>
-        <a href={AFTER_SIGN_IN_PATH}>{COPY.continue}</a>
+        <a href={invitation.redirect ?? AFTER_SIGN_IN_PATH}>{COPY.continue}</a>
       </Button>
     </AuthLayout>
   )

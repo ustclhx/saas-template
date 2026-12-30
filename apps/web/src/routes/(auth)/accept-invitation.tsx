@@ -9,7 +9,7 @@ import {
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
 import { authErrorMessage } from '../../features/auth/errors.ts'
-import { loginHref } from '../../features/auth/login-href.ts'
+import { invitationHref } from '../../features/auth/login-href.ts'
 import { requiredUuid } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import {
@@ -66,7 +66,7 @@ function InvitationPage() {
               try {
                 const result = await authClient().sendVerificationEmail({
                   email: page.email,
-                  callbackURL: loginHref(getLocale(), `/accept-invitation?id=${page.id}`),
+                  callbackURL: invitationHref(getLocale(), page.id),
                 })
                 if (result.error) setError(authErrorMessage(result.error))
                 else setSent(true)

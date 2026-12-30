@@ -22,9 +22,20 @@ import {
   NotificationsContext,
   type NotificationsState,
 } from '../notifications/store.tsx'
-import { BANNED_ERROR, isLoginRedirect, withCurrentPage } from './login-href.ts'
-import { sessionEndMessage, signInErrorURL } from './session-end.ts'
-import { AFTER_SIGN_IN_PATH, signInCallbackURL, signInDestination } from './sign-in-destination.ts'
+import {
+  BANNED_ERROR,
+  invitationHref,
+  invitationLoginHref,
+  isLoginRedirect,
+  withCurrentPage,
+} from './login-href.ts'
+import { sessionEndMessage, signInErrorURL, verifyEmailURL } from './session-end.ts'
+import {
+  AFTER_SIGN_IN_PATH,
+  invitationDestination,
+  signInCallbackURL,
+  signInDestination,
+} from './sign-in-destination.ts'
 import { useMountedRef } from './use-mounted.ts'
 
 // 应用区页面上的写入（页头铃铛、通知区、对话回复评分）：会话失效转到本页语言的登录页，登录后回到同一页同一节；
@@ -429,8 +440,72 @@ describe('signInDestination 与 signInCallbackURL 回跳校验', () => {
     '/app/u-1%1f',
     '/app/u-1%7f',
     `${invitation}&next=https://evil.example`,
+    // 邀请地址只认「已启用的语言前缀 + 精确路径 + 合法编号」一种写法
+    ...['', ...locales.map((locale) => `/${locale.toLowerCase()}`)].flatMap((prefix) => {
+      const page = `${prefix}/accept-invitation`
+      const id = invitation.split('=')[1] ?? ''
+      return [
+        `${page}?id=${id}#x`,
+        `${page}?id=${id}&next=/app`,
+        `${page}?next=/app&id=${id}`,
+        `${page}?id=${id}\n`,
+        `${page}?id=${id}/../../app`,
+        `${page}?id=${id.slice(0, -1)}`,
+        `${page}?id=not-an-id`,
+        `${page}?id=`,
+        page,
+        `${page}/?id=${id}`,
+        `${page}/x?id=${id}`,
+        `${page}-evil?id=${id}`,
+        `${prefix}/Accept-Invitation?id=${id}`,
+        `${prefix}/accept%2dinvitation?id=${id}`,
+        `${prefix}%2faccept-invitation?id=${id}`,
+        `${prefix}/./accept-invitation?id=${id}`,
+        `${prefix}/app/../accept-invitation?id=${id}`,
+        `/${prefix}/accept-invitation?id=${id}`,
+        `\\${prefix}/accept-invitation?id=${id}`,
+        `https://evil.example${page}?id=${id}`,
+        `//evil.example${page}?id=${id}`,
+        `${page}?ID=${id}`,
+        `${page}?id=${id.replaceAll('-', '%2d')}`,
+        encodeURIComponent(`${page}?id=${id}`),
+      ]
+    }),
+    `/xx${invitation}`,
+    `/xx/zh${invitation}`,
+    `/ZH${invitation}`,
+    // 只多认邀请页，带语言前缀的其他页面照旧拒绝
+    ...locales.flatMap((locale) => {
+      const prefix = `/${locale.toLowerCase()}`
+      return [`${prefix}/app`, `${prefix}/account`, `${prefix}/login`, `${prefix}/pricing`]
+    }),
   ])('拒绝非法或越出允许范围的回跳：%s', (bad) => {
     expect(signInDestination(`?redirect=${encodeURIComponent(bad)}`)).toBe(AFTER_SIGN_IN_PATH)
+  })
+
+  it.each([...locales])('邀请从登录、注册到验证邮箱都保持同一份与同一种语言：%s', (locale) => {
+    overwriteGetLocale(() => locale)
+    const id = invitation.split('=')[1] ?? ''
+    const page = localizeHref(invitation, { locale })
+    expect(invitationHref(locale, id)).toBe(page)
+    // 邀请页转到同一语言的登录页，登录、第三方登录与登录链接都回到它
+    visit(invitationLoginHref(locale, id))
+    expect(window.location.pathname).toBe(localizeHref('/login', { locale }))
+    expect(signInCallbackURL()).toBe(page)
+    expect(invitationDestination(page)).toBe(page)
+    // 验证邮件回到结果页，结果页的「继续」再回到邀请
+    visit(localizeHref(`/register?redirect=${encodeURIComponent(page)}`, { locale }))
+    expect(signInCallbackURL()).toBe(page)
+    const result = new URL(verifyEmailURL(), 'http://localhost')
+    expect(result.pathname).toBe(localizeHref('/verify-email', { locale }))
+    expect([...result.searchParams]).toEqual([['redirect', page]])
+  })
+
+  it('没有合格的邀请时，验证邮件的结果页不带参数', () => {
+    for (const target of ['/app/u-1', '/account', `https://evil.example${invitation}`]) {
+      visit(`/register?redirect=${encodeURIComponent(target)}`)
+      expect(verifyEmailURL()).toBe(localizeHref('/verify-email', { locale: baseLocale }))
+    }
   })
 
   // 做同款与举报：登录后回到原页，各语言前缀保留；没启用声明它的插件时清单为空，不接受

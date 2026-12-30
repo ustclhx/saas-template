@@ -9,14 +9,15 @@ import {
   FormAlert,
   StatusAlert,
 } from '../../features/auth/auth-layout.tsx'
-import { loginHref } from '../../features/auth/login-href.ts'
 import { loadAuthUiOptions } from '../../features/auth/options.functions.ts'
+import { verifyEmailURL } from '../../features/auth/session-end.ts'
 import { finishSignIn } from '../../features/auth/sign-in-outcome.ts'
 import { useTurnstile } from '../../features/auth/turnstile.tsx'
 import { useAuthRequest } from '../../features/auth/use-auth-request.ts'
+import { useInvitationSearch } from '../../features/auth/visitor-hints.ts'
+import { compactSearch, optionalString } from '../../features/routing/search.ts'
 import { withBrand } from '../../features/seo/page-title.ts'
 import { m } from '../../paraglide/messages.js'
-import { getLocale } from '../../paraglide/runtime.js'
 import { templateConfig } from '../../server/template-config.ts'
 
 /** 按当前请求或页面语言读取文案，避免在模块初始化时固定语言。 */
@@ -79,6 +80,9 @@ const schema = () =>
   })
 
 export const Route = createFileRoute('/(auth)/register')({
+  // 从邀请来的人由登录页带到这里，注册后回到同一份邀请
+  validateSearch: (search: Record<string, unknown>) =>
+    compactSearch({ redirect: optionalString(search.redirect) }),
   loader: loadAuthUiOptions,
   head: () => ({ meta: [{ title: withBrand(COPY.metaTitle, templateConfig.app.name) }] }),
   component: RegisterPage,
@@ -86,13 +90,14 @@ export const Route = createFileRoute('/(auth)/register')({
 
 function RegisterPage() {
   const options = Route.useLoaderData()
+  const invitation = useInvitationSearch(options, Route.useSearch().redirect)
   return (
     <AuthLayout
       title={COPY.title}
       footer={
         <p>
           {COPY.haveAccount}{' '}
-          <Link to="/login" className={authLinkClassName}>
+          <Link to="/login" search={invitation} className={authLinkClassName}>
             {COPY.signIn}
           </Link>
         </p>
@@ -119,8 +124,7 @@ function RegisterForm({ siteKey }: { siteKey: string | null }) {
         authClient().signUp.email({
           ...value,
           name: value.name.trim(),
-          // 验证邮件中的回跳地址（结果页），与注册页同一种语言
-          callbackURL: loginHref(getLocale(), '/verify-email'),
+          callbackURL: verifyEmailURL(),
           fetchOptions: { headers },
         }),
       )

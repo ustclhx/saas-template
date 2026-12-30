@@ -1,8 +1,10 @@
 import type { AuthEmail } from '@saas/auth'
 import { EMAIL_OTP_EXPIRES_IN_MINUTES } from '@saas/auth/otp-expiry'
 import { type EmailQueueMessage, parseEmailQueueMessage } from '@saas/email/queue'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localePath } from '../features/i18n/locale-url.ts'
 import { createQueueAuthEmailSender, invitationUrl, toTemplate } from './auth-email.ts'
+import { templateConfig } from './template-config.ts'
 
 const APP_URL = 'https://app.example.com'
 
@@ -115,7 +117,7 @@ describe('toTemplate', () => {
       },
     ],
   ])('%o', (email, expected) => {
-    expect(toTemplate(email, APP_URL)).toEqual(expected)
+    expect(toTemplate(email, APP_URL, null)).toEqual(expected)
   })
 
   it('不支持的邀请角色不发邮件', () => {
@@ -127,10 +129,41 @@ describe('toTemplate', () => {
       inviterName: 'Alice',
       role: 'unknown',
     }
-    expect(() => toTemplate(email, APP_URL)).toThrow('Unsupported invitation role: unknown')
+    expect(() => toTemplate(email, APP_URL, null)).toThrow('Unsupported invitation role: unknown')
   })
 
   it('邀请链接对 ID 编码', () => {
-    expect(invitationUrl(`${APP_URL}/`, 'a/b')).toBe(`${APP_URL}/accept-invitation?id=a%2Fb`)
+    expect(invitationUrl(`${APP_URL}/`, 'a/b', null)).toBe(`${APP_URL}/accept-invitation?id=a%2Fb`)
+  })
+})
+
+describe('邀请邮件的正文与页面用同一种语言', () => {
+  // 固定两种站点配置，不随项目启用哪些语言变
+  const site = (i18n: { enabled: boolean; locales: string[] }) =>
+    vi.spyOn(templateConfig, 'i18n', 'get').mockReturnValue({ ...i18n, defaultLocale: 'en' })
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    ['双语站的中文用户', { enabled: true, locales: ['en', 'zh'] }, 'zh', 'zh'],
+    ['地区写法不同的中文用户', { enabled: true, locales: ['en', 'zh'] }, 'zh-CN', 'zh'],
+    ['没注册的收件人', { enabled: true, locales: ['en', 'zh'] }, null, 'en'],
+    ['语言不在本站的用户', { enabled: true, locales: ['en', 'zh'] }, 'fr', 'en'],
+    ['英文单语站里留着中文设置的旧用户', { enabled: true, locales: ['en'] }, 'zh', 'en'],
+    ['关掉多语言的站里的中文用户', { enabled: false, locales: ['en', 'zh'] }, 'zh', 'en'],
+  ])('%s', async (_, i18n, stored, expected) => {
+    site(i18n)
+    const { sent, sendEmail } = setup(async () => stored)
+    await sendEmail({
+      type: 'invitation',
+      to: 'a@example.com',
+      invitationId: 'inv-1',
+      workspaceName: 'Acme',
+      inviterName: 'Alice',
+      role: 'member',
+    })
+    expect(sent[0]?.body).toMatchObject({
+      locale: expected,
+      props: { url: `${APP_URL}${localePath('/accept-invitation', expected, 'en')}?id=inv-1` },
+    })
   })
 })

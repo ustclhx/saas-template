@@ -4,7 +4,7 @@ import { hydrateRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LAST_LOGIN_METHOD_COOKIE, type LastLoginMethod } from './options.ts'
-import { useVisitorHints } from './visitor-hints.ts'
+import { useInvitationSearch, useVisitorHints } from './visitor-hints.ts'
 
 const seen: string[] = []
 function Hints({ lastMethod }: { lastMethod?: LastLoginMethod | null }) {
@@ -63,4 +63,21 @@ it('动态页：用服务端读到的方式，HTML 里就有，不看浏览器�
   expect(renderToString(<Hints lastMethod="google" />)).toBe('<p>google ACCESS_DENIED</p>')
   render(<Hints lastMethod={null} />)
   expect(screen.getByText('none ACCESS_DENIED')).toBeTruthy()
+})
+
+it('邀请参数与其他两项一样：预渲染页的 HTML 不含，水合后读出；动态页的 HTML 里就有', async () => {
+  const page = '/accept-invitation?id=01900000-0000-7000-8000-000000000001'
+  function Carried(props: { lastMethod?: LastLoginMethod | null }) {
+    return <p>{useInvitationSearch(props, page).redirect ?? 'none'}</p>
+  }
+  expect(renderToString(<Carried lastMethod={null} />)).toBe(`<p>${page}</p>`)
+  const errors = vi.spyOn(console, 'error')
+  const html = renderToString(<Carried />)
+  expect(html).toBe('<p>none</p>')
+  document.body.innerHTML = `<div id="app">${html}</div>`
+  const container = document.getElementById('app') as HTMLElement
+  await act(async () => {
+    root = hydrateRoot(container, <Carried />)
+  })
+  expect([container.textContent, errors.mock.calls]).toEqual([page, []])
 })

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { PERSONAL_WORKSPACE_NAME } from '@saas/auth'
 import templateConfig from '../../../template.config.ts'
 import {
   APP_URL,
+  emailCode,
   emailLink,
   fixtureDb,
+  hydrated,
   login,
   loginOtp,
   message,
@@ -13,6 +15,7 @@ import {
   simulateClientIp,
   verifyInvitation,
 } from './fixtures.ts'
+import { enabledLocales, localePath } from './locales.ts'
 import { chooseOption } from './select.ts'
 import { stubTurnstile } from './turnstile.ts'
 import { switchWorkspace } from './workspace-switch.ts'
@@ -268,3 +271,114 @@ test('workspace creation, invitation entry and personal switching obey tenancy f
   await expect(page.getByRole('form', { name: message('workspace_invite_form') })).toHaveCount(0)
   await expect(page.getByText('Browser Team', { exact: true })).toHaveCount(0)
 })
+
+/** 直接写库造一份待接受的团队邀请，收件人还没注册；页面上建团队、发邀请由上面的用例覆盖 */
+async function inviteUnregistered(email: string) {
+  const sql = fixtureDb()
+  const [inviter, team, id] = [randomUUID(), randomUUID(), randomUUID()]
+  const slug = `invited-${team.slice(0, 8)}`
+  try {
+    await sql`insert into "user" (id, name, email, email_verified, created_at, updated_at) values (${inviter}, 'Inviter', ${`inviter-${team}@example.com`}, true, now(), now())`
+    await sql`insert into organization (id, name, slug, created_at, is_personal) values (${team}, 'Invited Team', ${slug}, now(), false)`
+    await sql`insert into member (id, organization_id, user_id, role, created_at) values (${randomUUID()}, ${team}, ${inviter}, 'owner', now())`
+    await sql`insert into invitation (id, organization_id, email, role, status, expires_at, inviter_id) values (${id}, ${team}, ${email}, 'member', 'pending', now() + interval '1 day', ${inviter})`
+  } finally {
+    await sql.end()
+  }
+  await seedWorkspaceSeats(slug)
+  return { slug, id }
+}
+
+const relativeUrl = (page: Page) => page.url().slice(new URL(page.url()).origin.length)
+
+for (const locale of enabledLocales) {
+  const invitationPage = (id: string) => localePath(locale, `/accept-invitation?id=${id}`)
+  const text = (key: string) => message(key, locale)
+
+  /** 打开邀请，等到同一语言、带着这份邀请的登录页 */
+  async function openInvitation(page: Page, id: string) {
+    await page.goto(invitationPage(id))
+    await expect
+      .poll(() => relativeUrl(page))
+      .toBe(localePath(locale, `/login?redirect=${encodeURIComponent(invitationPage(id))}`))
+    await hydrated(page)
+  }
+
+  /** 邀请页显示这份邀请；开着团队空间时接受它并进入团队 */
+  async function accept(page: Page, { slug, id }: { slug: string; id: string }) {
+    await expect.poll(() => relativeUrl(page)).toBe(invitationPage(id))
+    await expect(page.locator('html')).toHaveAttribute('lang', locale)
+    await expect(page.getByText('Invited Team', { exact: false })).toBeVisible()
+    if (!templateConfig.tenancy.multiTenant) return
+    await hydrated(page)
+    await page.getByRole('button', { name: text('auth_accept_invitation'), exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/app/${slug}$`))
+  }
+
+  test(`没注册的收件人从邀请去注册，验证邮箱后接受同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailPassword, 'auth.emailPassword 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await inviteUnregistered(email)
+    await openInvitation(page, invitation.id)
+    await page.getByRole('link', { name: text('auth_sign_up'), exact: true }).click()
+    const form = page.getByRole('form', { name: text('auth_create_an_account') })
+    await form.getByLabel(text('auth_name'), { exact: true }).fill('Invited Member')
+    await form.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await form.getByLabel(text('auth_password'), { exact: true }).fill('correct-horse-battery')
+    await form.getByRole('button', { name: text('auth_create_account') }).click()
+    if (templateConfig.auth.requireEmailVerification) {
+      // 注册后还没登录：验证邮件先到结果页，「继续」回到邀请
+      await page.goto(await emailLink(email))
+      await page.getByRole('link', { name: text('auth_continue'), exact: true }).click()
+    } else {
+      // 注册即登录：直接回到邀请，在邀请页验证邮箱
+      await expect
+        .poll(() => relativeUrl(page), { timeout: 15_000 })
+        .toBe(invitationPage(invitation.id))
+      await hydrated(page)
+      await page.getByRole('button', { name: text('auth_send_verification_email') }).click()
+      await expect(page.getByRole('status')).toBeVisible()
+      await page.goto(await emailLink(email))
+    }
+    await accept(page, invitation)
+  })
+
+  test(`没注册的收件人从邀请用邮箱验证码登录，直接回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.emailOtp, 'auth.emailOtp 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await inviteUnregistered(email)
+    await openInvitation(page, invitation.id)
+    if (templateConfig.auth.emailPassword)
+      await page.getByRole('button', { name: text('auth_sign_in_with_email_code') }).click()
+    await page.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await page.getByRole('button', { name: text('auth_send_code') }).click()
+    await page
+      .getByRole('textbox', { name: text('auth_verification_code'), exact: true })
+      .fill(await emailCode(email))
+    await page.getByRole('button', { name: text('auth_sign_in'), exact: true }).click()
+    await accept(page, invitation)
+  })
+
+  test(`没注册的收件人从邀请用登录链接，直接回到同一份邀请：${locale}`, async ({ page }) => {
+    test.skip(!templateConfig.auth.magicLink, 'auth.magicLink 已关闭')
+    test.setTimeout(120_000)
+    await simulateClientIp(page)
+    await stubTurnstile(page)
+    const email = `invited-${randomUUID()}@example.com`
+    const invitation = await inviteUnregistered(email)
+    await openInvitation(page, invitation.id)
+    if (templateConfig.auth.emailPassword || templateConfig.auth.emailOtp)
+      await page.getByRole('button', { name: text('auth_sign_in_with_magic_link') }).click()
+    await page.getByLabel(text('auth_email'), { exact: true }).fill(email)
+    await page.getByRole('button', { name: text('auth_send_magic_link') }).click()
+    await expect(page.getByRole('status')).toBeVisible()
+    await page.goto(await emailLink(email, 'magic-link'))
+    await accept(page, invitation)
+  })
+}

@@ -11,6 +11,9 @@ import type { QueueProducer } from '@saas/platform'
 import { newId } from '@saas/shared'
 import { withRequestId } from '@saas/shared/log'
 import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
+import { preferredLocale } from '../features/i18n/browser-locale.ts'
+import { localePath } from '../features/i18n/locale-url.ts'
+import { templateConfig } from './template-config.ts'
 
 /**
  * 认证邮件的发送函数（tasks.md 3.2）：把 `createAuth` 发出的 `AuthEmail` 转成 EMAIL_QUEUE 消息，
@@ -31,9 +34,24 @@ import { AUTH_EMAIL_EXPIRY } from '../features/auth/email-expiry.ts'
  * ```
  */
 
-/** 接受邀请页面的地址（页面在 tasks.md 4.5 实现） */
-export function invitationUrl(appUrl: string, invitationId: string): string {
-  const url = new URL('/accept-invitation', appUrl)
+/**
+ * 邀请邮件与邀请页共用的语言：收件人的语言（`user.locale`）在本站支持时用它，否则用默认语言。
+ * 没注册的收件人、单语站里留着其他语言设置的旧用户都落到默认语言。
+ */
+function invitationLocale(locale: string | null): string {
+  const { i18n } = templateConfig
+  const supported = i18n.enabled && locale ? preferredLocale([locale], i18n.locales) : null
+  return supported ?? i18n.defaultLocale
+}
+
+/**
+ * 接受邀请页面的地址，`locale` 为邀请邮件的语言（{@link invitationLocale}）。
+ * 不用 login-href.ts：后台重新验证也引用本模块，后台代码不能引用站点文案（scripts/check-admin-copy.mjs）。
+ */
+export function invitationUrl(appUrl: string, invitationId: string, locale: string | null): string {
+  const { defaultLocale } = templateConfig.i18n
+  const path = localePath('/accept-invitation', locale ?? defaultLocale, defaultLocale)
+  const url = new URL(path, appUrl)
   url.searchParams.set('id', invitationId)
   return url.toString()
 }
@@ -51,8 +69,10 @@ export interface QueueAuthEmailSenderOptions {
 
 export function createQueueAuthEmailSender(options: QueueAuthEmailSenderOptions): SendAuthEmail {
   return async (email) => {
-    const { template, props } = toTemplate(email, options.appUrl)
-    const locale = (await options.resolveLocale?.(email.to)) ?? null
+    const recipientLocale = (await options.resolveLocale?.(email.to)) ?? null
+    // 邀请邮件带着本站页面的地址：语言只在这里选一次，正文与页面都用它
+    const locale = email.type === 'invitation' ? invitationLocale(recipientLocale) : recipientLocale
+    const { template, props } = toTemplate(email, options.appUrl, locale)
     const message = {
       v: EMAIL_QUEUE_MESSAGE_VERSION,
       template,
@@ -75,8 +95,12 @@ type TemplateMessage = {
   [N in EmailTemplateName]: { template: N; props: EmailTemplateProps[N] }
 }[EmailTemplateName]
 
-/** `AuthEmail` → 模板名与 props */
-export function toTemplate(email: AuthEmail, appUrl: string): TemplateMessage {
+/** `AuthEmail` → 模板名与 props；`locale` 是邮件的语言，邀请页的地址跟着它 */
+export function toTemplate(
+  email: AuthEmail,
+  appUrl: string,
+  locale: string | null,
+): TemplateMessage {
   switch (email.type) {
     case 'verify-email':
       return { template: 'verify-email', props: { url: email.url } }
@@ -113,7 +137,7 @@ export function toTemplate(email: AuthEmail, appUrl: string): TemplateMessage {
       return {
         template: 'workspace-invitation',
         props: {
-          url: invitationUrl(appUrl, email.invitationId),
+          url: invitationUrl(appUrl, email.invitationId, locale),
           workspaceName: email.workspaceName,
           inviterName: email.inviterName,
           role: email.role,
