@@ -1,8 +1,16 @@
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { unstable_readConfig } from 'wrangler'
 import templateConfig from '../../../template.config.ts'
+import { localizedPath } from '../src/features/seo/metadata.ts'
+import { isPrivateRoute } from '../src/features/seo/private-paths.ts'
 import { bundleFront, frontDeployConfig, frontSecurity } from './build-front.ts'
+
+// 项目清单默认为空：真正登记一条，才测得到它流进前置
+vi.mock('../src/features/seo/private-paths.project.ts', () => ({
+  PROJECT_PRIVATE_PATHS: ['/create'],
+}))
 
 const read = (file: string, env?: string) =>
   unstable_readConfig({ config: fileURLToPath(new URL(`../${file}`, import.meta.url)), env })
@@ -58,6 +66,16 @@ describe('前置 Worker 打包', () => {
     expect(() => frontDeployConfig(read('wrangler.front.jsonc'), 'web-elsewhere')).toThrow(
       'CLOUDFLARE_ENV',
     )
+  })
+
+  it('项目登记的私有路径，前置的响应头也认，判断与主程序是同一个', () => {
+    const { privatePaths } = frontSecurity({})
+    const { enabled, locales, defaultLocale } = templateConfig.i18n
+    for (const locale of enabled ? locales : [defaultLocale])
+      for (const address of ['/create.html', '/create/1'])
+        expect(isPrivateRoute(localizedPath(address, locale), privatePaths), locale).toBe(true)
+    const source = readFileSync(new URL('../src/front/index.ts', import.meta.url), 'utf8')
+    expect(source).toMatch(/noindex: isPrivateRoute\(pathname, /)
   })
 
   it('静态页策略的公开值取自主 Worker 的配置', () => {

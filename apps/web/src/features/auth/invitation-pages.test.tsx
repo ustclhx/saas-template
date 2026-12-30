@@ -22,6 +22,7 @@ import { Route as Login } from '../../routes/(auth)/login.tsx'
 import { Route as Register } from '../../routes/(auth)/register.tsx'
 import { Route as ResetPassword } from '../../routes/(auth)/reset-password.tsx'
 import { Route as VerifyEmail } from '../../routes/(auth)/verify-email.tsx'
+import { otherLocale } from '../i18n/test-locales.ts'
 import { invitationHref } from './login-href.ts'
 import { mailReturnURL } from './session-end.ts'
 
@@ -128,10 +129,13 @@ it.each([...locales])('登录、注册、验证结果页互相跳转都带着同
   expect(await linkTo(m.auth_sign_in())).toEqual({ path: '/login', query: kept })
 })
 
-it.each(['login', 'register', 'verify-email', 'forgot-password', 'reset-password'])(
+// 只编译一种语言时页面没有语言菜单
+it
+  .skipIf(!otherLocale)
+  .each(['login', 'register', 'verify-email', 'forgot-password', 'reset-password'])(
   '切换语言带着邀请与错误码，不带令牌：%s',
   async (path) => {
-    const page = invitationHref(locales.at(-1) ?? baseLocale, ID)
+    const page = invitationHref(otherLocale ?? baseLocale, ID)
     await open(`/${path}?redirect=${encodeURIComponent(page)}&token=SECRET&error=TOKEN_EXPIRED`)
     const query = (await screen.findByTestId('language-query')).textContent ?? ''
     expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
