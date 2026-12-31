@@ -1,5 +1,12 @@
 {
   "databases": {
+    "aws-us-east-1": {
+      "region": "aws:us-east-1",
+      "colos": ["IAD"],
+      "queryMs": 5,
+      "measuredOn": "2026-12-31",
+      "note": "每处 60 次请求、每次 5 条查询的中位数：gcp:us-east4 同落 IAD，也是 5 ms；aws:us-east-2 落在 ORD，29 ms；不放置、从洛杉矶进 79 ms"
+    },
     "aws-us-east-2": {
       "region": "aws:us-east-1",
       "colos": ["IAD"],
