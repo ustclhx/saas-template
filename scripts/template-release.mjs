@@ -833,11 +833,37 @@ function validBump(previous, version, level) {
   return next[0] === old[0] && next[1] === old[1] && next[2] > old[2]
 }
 
+// 预发操作步骤的写法（drop-derived-staging）。例外只有两种：写明只对「带预发 / 保留预发」的项目成立，
+// 或说明新项目「不再带」哪些预发材料；不能靠出现「模板」二字放过。
+// create-project.test.mjs 用同一规则扫描不带预发的副本；那条用例在只改文档的合并请求里不跑，升级说明由 checkRelease 拦住。
+const stagingStep =
+  /--env staging|deploy-staging|STAGING_URL|staging-neon|p2-staging-preparation|staging:check-secrets|deploy:staging|staging 验收|预发验收|先(?:上|发|部署到)预发|在预发(?:运行|验收|跑)|-staging\b/
+const stagingQualified = /带预发|保留预发|不再带/
+export const unqualifiedStagingStep = (line) =>
+  stagingStep.test(line) && !stagingQualified.test(line)
+
+/** 升级说明里没有注明适用范围的预发步骤；staging-only 段在不带预发的副本里会被去掉，不算 */
+export function stagingStepErrors(document) {
+  let stagingOnly = false
+  return document.split('\n').flatMap((line, index) => {
+    if (line.includes('<!-- staging-only:start -->')) stagingOnly = true
+    const problem = !stagingOnly && unqualifiedStagingStep(line)
+    if (line.includes('<!-- staging-only:end -->')) stagingOnly = false
+    return problem
+      ? [
+          `第 ${index + 1} 行有预发步骤：注明「带预发的项目」，或包进 <!-- staging-only:start/end -->`,
+        ]
+      : []
+  })
+}
+
 export function checkRelease(version, cwd = process.cwd()) {
   const range = releaseRange(version, cwd)
   const document = readFileSync(join(cwd, `docs/upgrades/${version}.md`), 'utf8')
   const parsed = parseUpgradeDoc(document)
   const errors = [...parsed.errors]
+  // 0.25.0 之前的升级说明按当时带预发的流程写
+  if (compareVersions(version, '0.25.0') >= 0) errors.push(...stagingStepErrors(document))
   if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(document))
     errors.push('Upgrade text must not contain personal email addresses')
   if (/\b[0-9a-f]{32}\b/i.test(document))

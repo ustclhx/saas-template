@@ -18,6 +18,7 @@ import {
   listReleases,
   parseUpgradeDoc,
   releasesBetween,
+  stagingStepErrors,
 } from './template-release.mjs'
 
 const script = fileURLToPath(new URL('./template-release.mjs', import.meta.url))
@@ -193,6 +194,20 @@ test('parseUpgradeDoc returns conditional and unconditional ordered actions', ()
   assert.deepEqual(parsed.actions[0].conditions, { target: 'selfhost', 'billing-enabled': 'true' })
   assert.deepEqual(parsed.actions[1].conditions, {})
   assert.match(parsed.actions[0].text, /配置绑定/)
+})
+
+test('upgrade text must say which projects a staging step is for', () => {
+  const bad = '先清掉环境变量 `STAGING_URL`'
+  assert.equal(stagingStepErrors(bad).length, 1)
+  assert.deepEqual(stagingStepErrors(`带预发的项目：${bad}`), [])
+  assert.deepEqual(
+    stagingStepErrors(`<!-- staging-only:start -->\n${bad}\n<!-- staging-only:end -->\n正文`),
+    [],
+  )
+  assert.equal(
+    stagingStepErrors(`<!-- staging-only:start -->\n<!-- staging-only:end -->\n${bad}`).length,
+    1,
+  )
 })
 
 test('upgrade index links point to files that exist', () => {
