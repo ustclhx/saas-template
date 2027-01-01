@@ -42,6 +42,7 @@ const {
   projectWorkflow,
   sortLockfileImporters,
 } = generatorSkip ? {} : await import('./create-project.mjs')
+const { unqualifiedStagingStep } = generatorSkip ? {} : await import('./template-release.mjs')
 const generatorTest = (name, run) => test(name, { skip: generatorSkip }, run)
 
 // 本文件每个生成组合都经过这里：计划中列出的生成文件必须与落盘内容逐字节一致。
@@ -1309,11 +1310,6 @@ generatorTest(
         const problem = test(line)
         if (problem) problems.push(`${rel}:${index + 1} ${problem}：${line.slice(0, 120)}`)
       })
-    // 预发操作步骤的写法（drop-derived-staging）。例外只有两种：写明只对「带预发 / 保留预发」的项目成立，
-    // 或说明新项目「不再带」哪些预发材料；不能靠出现「模板」二字放过
-    const step =
-      /--env staging|deploy-staging|STAGING_URL|staging-neon|p2-staging-preparation|staging:check-secrets|deploy:staging|staging 验收|预发验收|先(?:上|发|部署到)预发|在预发(?:运行|验收|跑)|-staging\b/
-    const qualified = /带预发|保留预发|不再带/
     // 生产与连接串操作的回归：生产写资源必须带 --allow-production；连接串不进 psql 参数；Hyperdrive 用资源计划的名字
     const unsafe = (line) =>
       (/deploy:resources --env production --apply/.test(line) && !/--allow-production/.test(line)
@@ -1334,7 +1330,7 @@ generatorTest(
       if (version && Number(version[1]) === 0 && Number(version[2]) < 25) continue
       await scan(rel, (line) => {
         if (/<!-- (?:template|staging)-only:/.test(line)) return '残留标记'
-        if (step.test(line) && !qualified.test(line)) return '预发步骤'
+        if (unqualifiedStagingStep(line)) return '预发步骤'
         return unsafe(line)
       })
     }
