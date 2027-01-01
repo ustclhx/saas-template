@@ -47,6 +47,13 @@ async function shoot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' })
 }
 
+/** 切换审核栏并等页面切过去：选中状态随地址更新，切换途中点回原来那一栏会被当成没变而忽略 */
+async function openQueue(page: Page, name: string | RegExp) {
+  const tab = page.getByRole('tab', { name })
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+}
+
 const rowOf = (page: Page, title: string): Locator =>
   page
     .getByRole('table', { name: 'Works under review' })
@@ -147,15 +154,15 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
     await shoot(page, 'pending')
 
     // 被举报栏：隐藏作品带原因汇总，恢复后回到画廊
-    await page.getByRole('tab', { name: /^Reported/ }).click()
+    await openQueue(page, /^Reported/)
     await expect(page).toHaveURL(/queue=reported/)
     const reportedRow = rowOf(page, reportedTitle)
     await expect(reportedRow).toContainText('Hidden')
     await expect(reportedRow).toContainText('3 · Copyright 3')
     await shoot(page, 'reported')
-    await page.getByRole('tab', { name: /^Hidden/ }).click()
+    await openQueue(page, /^Hidden/)
     await expect(rowOf(page, reportedTitle)).toBeVisible()
-    await page.getByRole('tab', { name: /^Reported/ }).click()
+    await openQueue(page, /^Reported/)
     await rowOf(page, reportedTitle).getByRole('button', { name: 'Restore' }).click()
     await expect(rowOf(page, reportedTitle)).toHaveCount(0)
     await expect(tenant.findById(studioWork, reported)).resolves.toMatchObject({
@@ -166,7 +173,7 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
     expect(reports.map((report) => report.resolution)).toEqual(['restored', 'restored', 'restored'])
 
     // 待审核栏：下架必须选原因；说明只进审计，作者看到原因
-    await page.getByRole('tab', { name: /^Pending/ }).click()
+    await openQueue(page, /^Pending/)
     await rowOf(page, removeTitle).getByRole('button', { name: 'Remove' }).click()
     const dialog = page.getByRole('dialog', { name: `Remove "${removeTitle}"` })
     await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeDisabled()
@@ -220,15 +227,15 @@ test('举报隐藏后恢复、下架原因与批量通过', async ({ page }) => 
     }
 
     // 已下架栏显示原因，可恢复
-    await page.getByRole('tab', { name: 'Removed' }).click()
+    await openQueue(page, 'Removed')
     await expect(rowOf(page, removeTitle)).toContainText('Removed: Copyright infringement')
     await shoot(page, 'removed')
-    await page.getByRole('tab', { name: /^Hidden/ }).click()
+    await openQueue(page, /^Hidden/)
     await shoot(page, 'hidden')
 
     // 手机宽度：表格在自身容器内横向滚动，页面无横向滚动
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.getByRole('tab', { name: 'Removed' }).click()
+    await openQueue(page, 'Removed')
     await expect(rowOf(page, removeTitle)).toBeVisible()
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
