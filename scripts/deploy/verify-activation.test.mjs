@@ -280,16 +280,24 @@ for (const [name, jobs] of [
 test('a hung first query is cut at the 15-second cap even with a longer overall budget', {
   timeout: 5_000,
 }, async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   let aborted = false
+  let attempts = 0
   const fetch = (_url, init) =>
-    new Promise((_resolve, reject) =>
+    new Promise((_resolve, reject) => {
+      attempts += 1
       init.signal.addEventListener('abort', () => {
         aborted = true
         reject(init.signal.reason)
-      }),
-    )
-  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+      })
+    })
+  const api = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch,
+    sleep: async () => {},
+    now: () => Date.now(),
+  })
   // 调用方给 120 秒（总时限剩余），单次仍不超过 15 秒
   const pending = api.currentDeployment('jobs-production', { timeoutMs: 120_000 })
   const settled = pending.then(
@@ -303,10 +311,14 @@ test('a hung first query is cut at the 15-second cap even with a longer overall 
   t.mock.timers.tick(1)
   await flush()
   const cutAt15s = aborted
-  // 失败时也把挂起的请求放掉，测试立即结束而不是挂住
-  t.mock.timers.tick(200_000)
+  // 超时也算没收到响应，会重发；把后两次（以及失败时挂起的请求）放掉
+  for (let i = 0; i < 2; i += 1) {
+    await flush()
+    t.mock.timers.tick(15_000)
+  }
   assert.equal(cutAt15s, true, '首笔查询没有在 15 秒时中止')
   assert.match(await settled, /Worker 部署 列表失败：请求超时/)
+  assert.equal(attempts, 3)
 })
 
 test('once the overall deadline passes no further deployment or health request is sent', async () => {
