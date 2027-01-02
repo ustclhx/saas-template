@@ -96,7 +96,7 @@ export function fakeCloudflare(seed = {}, { deny = {}, pageSize = 2, failAfterCr
       return json(200, {
         success: true,
         result: { buckets },
-        result_info: { cursor: next, per_page: pageSize },
+        result_info: { cursor: next, per_page: pageSize, total_count: all.length },
       })
     }
     const page = Number(url.searchParams.get('page') ?? 1)

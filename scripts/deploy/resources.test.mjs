@@ -376,3 +376,84 @@ test('mismatched pinned ids are configuration errors', async () => {
   assert.equal(result.code, 1)
   assert.match(result.err, /不同的 ID/)
 })
+
+/** 正文发到一半连接断开 */
+const cutBody = () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"success":true,"result":['))
+        controller.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } }))
+      },
+    }),
+  )
+
+test('资源清单读到残缺内容：--apply 停下，不创建任何资源', async () => {
+  const { root } = repo(generatedTexts())
+  for (const [label, path] of [
+    ['KV', '/storage/kv/namespaces'],
+    ['R2', '/r2/buckets'],
+    ['Queues', '/queues'],
+    ['Hyperdrive', '/hyperdrive/configs'],
+  ]) {
+    const r2 = label === 'R2'
+    const list = (items, result_info) =>
+      JSON.stringify({ success: true, result: r2 ? { buckets: items } : items, result_info })
+    for (const body of [
+      cutBody,
+      () => new Response(''),
+      () => new Response('<html>'),
+      () => new Response('{"success":true}'),
+      () => new Response('{"success":true,"result":null}'),
+      () => new Response('{"success":true,"result":{}}'),
+      () => new Response(list([{}])),
+      () =>
+        new Response(list([{ id: ' ', title: ' ', name: ' ', queue_id: ' ', queue_name: ' ' }])),
+      // 空页，但分页信息说还有
+      // 条数与内容不符；R2 缺必有的分页信息
+      () => new Response(list([], r2 ? undefined : { count: 1 })),
+      () => new Response(list([], r2 ? { cursor: 'more', total_count: 1 } : { total_count: 1 })),
+    ]) {
+      const fake = fakeCloudflare()
+      const methods = []
+      const result = await exec(root, ['--env', 'staging', '--apply'], {
+        fake: {
+          fetch: async (input, init) => {
+            methods.push(init.method)
+            return new URL(input).pathname.endsWith(path) ? body() : fake.fetch(input, init)
+          },
+        },
+      })
+      assert.equal(result.code, 1, result.all)
+      assert.match(result.err, new RegExp(`^${label} 列表失败：(返回内容不完整|分页)`))
+      assert.ok(methods.every((method) => method === 'GET'))
+    }
+  }
+})
+
+test('清单说过还有下一页而那一页是空的：--apply 停下，不创建任何资源', async () => {
+  const { root } = repo(generatedTexts())
+  const fake = fakeCloudflare()
+  const methods = []
+  const result = await exec(root, ['--env', 'staging', '--apply'], {
+    fake: {
+      fetch: async (input, init) => {
+        methods.push(init.method)
+        const url = new URL(input)
+        if (!url.pathname.endsWith('/storage/kv/namespaces')) return fake.fetch(input, init)
+        return Response.json(
+          url.searchParams.get('page') === '1'
+            ? {
+                success: true,
+                result: [{ id: 'other', title: 'other' }],
+                result_info: { page: 1, per_page: 1, count: 1, total_pages: 2 },
+              }
+            : { success: true, result: [], result_info: { page: 2, per_page: 1 } },
+        )
+      },
+    },
+  })
+  assert.equal(result.code, 1, result.all)
+  assert.match(result.err, /^KV 列表失败：分页不完整/)
+  assert.ok(methods.every((method) => method === 'GET'))
+})

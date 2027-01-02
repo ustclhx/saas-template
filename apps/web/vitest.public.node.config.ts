@@ -6,6 +6,7 @@ import {
 } from '../../scripts/plugins/plugins.mjs'
 import templateConfig from '../../template.config.ts'
 import { i18nMessages } from './scripts/i18n-project.ts'
+import { examplePricingCatalog } from './scripts/pricing-snapshot.ts'
 import { publicReadFunctionIds } from './scripts/public-read-function-ids.ts'
 import { webAlias } from './scripts/web-alias.ts'
 import { APP_AREA_PREFIXES } from './src/features/i18n/app-area.ts'
@@ -25,6 +26,8 @@ export default defineConfig({
       adminMessageDirs: pluginAdminMessageDirs(plugins, 'node'),
     }),
   ],
+  // 定价页的加载骨架按构建快照决定卡片数；与没有数据库的构建一样用仓库的套餐目录
+  define: { __PRICING_SNAPSHOT__: JSON.stringify(examplePricingCatalog()) },
   test: {
     environment: 'node',
     include: [
