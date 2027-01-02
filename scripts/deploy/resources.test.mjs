@@ -410,7 +410,9 @@ test('资源清单读到残缺内容：--apply 停下，不创建任何资源', 
       () =>
         new Response(list([{ id: ' ', title: ' ', name: ' ', queue_id: ' ', queue_name: ' ' }])),
       // 空页，但分页信息说还有
-      () => new Response(list([], r2 ? { cursor: 'more' } : { total_count: 1 })),
+      // 条数与内容不符；R2 缺必有的分页信息
+      () => new Response(list([], r2 ? undefined : { count: 1 })),
+      () => new Response(list([], r2 ? { cursor: 'more', total_count: 1 } : { total_count: 1 })),
     ]) {
       const fake = fakeCloudflare()
       const methods = []

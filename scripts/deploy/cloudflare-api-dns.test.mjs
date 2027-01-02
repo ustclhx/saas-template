@@ -563,7 +563,9 @@ describe('Cloudflare DNS 客户端的读取重发与残缺内容', () => {
         '{"success":true}',
         '{"success":true,"result":{}}',
         '{"success":true,"result":[{}]}',
-        '{"success":true,"result":[],"result_info":{"page":1,"total_count":1}}',
+        // 空页，但条数或总页数说还有
+        '{"success":true,"result":[],"result_info":{"page":1,"count":1}}',
+        '{"success":true,"result":[],"result_info":{"page":1,"total_pages":2}}',
       ]) {
         const net = combineFetch(fakeCloudflareDns())
         const methods = []
@@ -578,5 +580,33 @@ describe('Cloudflare DNS 客户端的读取重发与残缺内容', () => {
         )
         assert.deepEqual(methods, path === '/zones' ? ['GET'] : ['GET', 'GET'])
       }
+  })
+
+  it('带条件查询时总数可以是不带条件的总数，不影响判断读完', async () => {
+    const net = combineFetch(fakeCloudflareDns())
+    const sent = []
+    const result = await ensure(async (input, init) => {
+      sent.push(init.method)
+      const response = await net.fetch(input, init)
+      if (init.method !== 'GET') return response
+      const body = await response.json()
+      Object.assign(body.result_info, { total_count: 2, total_pages: 1 })
+      return Response.json(body)
+    })
+    assert.equal(result.created, true)
+    assert.deepEqual(sent, ['GET', 'GET', 'POST'])
+  })
+
+  it('子域名的 zone 清单是空页但条数说有：停下，不改查上一级', async () => {
+    const queried = []
+    const api = createCloudflareDnsApi({
+      token: TOKEN,
+      fetch: async (input) => {
+        queried.push(new URL(input).searchParams.get('name'))
+        return Response.json({ success: true, result: [], result_info: { page: 1, count: 1 } })
+      },
+    })
+    await assert.rejects(api.findZone('app.example.org'), /Zone 列表失败：分页信息不对/)
+    assert.deepEqual(queried, ['app.example.org'])
   })
 })

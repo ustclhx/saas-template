@@ -5,14 +5,15 @@
  *
  * 接口与权限名核对自官方 API 参考（2026-11-25，分页规则复核于 2027-01-02）：
  * - KV：https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/list/ 、…/create/
- *   page / per_page ≤ 1000，result 为数组（id、title）；result_info 可选，有 total_count、没有 total_pages；同名 title 创建返回 400。
+ *   page / per_page ≤ 1000，result 为数组（id、title）；result_info 与其中各字段可选；同名 title 创建返回 400。
  * - R2：https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/list/ 、…/create/
- *   只按游标翻页，per_page ≤ 1000，result_info.cursor 用来取下一页；total_count 是最终一致的，不拿来核对。
+ *   只按游标翻页，per_page ≤ 1000；result_info 与其中的 total_count 必有，cursor 用来取下一页，末页没有。
+ *   total_count 是最终一致的，不拿来核对条数。
  *   result 为 { buckets: [{ name, … }] }，桶没有单独的 ID。
  * - Queues：https://developers.cloudflare.com/api/resources/queues/methods/list/ 、…/create/
- *   page / per_page ≤ 500，result 为数组（queue_id、queue_name）；result_info 可选，有 total_count 与 total_pages。
+ *   page / per_page ≤ 500，result 为数组（queue_id、queue_name）；result_info 与其中各字段可选。
  * - Hyperdrive：https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/list/ 、…/create/
- *   page / per_page ≤ 100，result 为数组（id、name）；result_info 可选，有 total_count、没有 total_pages；创建体为 name、origin、caching。
+ *   page / per_page ≤ 100，result 为数组（id、name）；result_info 与其中各字段可选；创建体为 name、origin、caching。
  * - Worker 部署（发布后核对，只读）：https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/
  *   GET /workers/scripts/{script_name}/deployments，result.deployments 第一项是当前承接流量的部署，
  *   其 versions 为 [{ version_id, percentage }]；Workers Scripts Read 或 Write 均可读取（核对于 2026-12-18）。
@@ -40,6 +41,7 @@
  *
  * 读取一律严格：正文断开、空正文、缺 result、类型不对或分页不完整都算读取失败，只有合法的空数组才算「没有」。
  * 只读 GET 没收到响应时最多共发 READ_ATTEMPTS 次；收到任何 HTTP 响应都不重发，写请求只发一次。
+ * 这里说的是本文件自己的重发，不包括 Node 自带请求层在底层做的。
  */
 
 const API_BASE = 'https://api.cloudflare.com/client/v4'
@@ -174,6 +176,7 @@ async function send(
       } catch (error) {
         const dropped = error?.name === 'TimeoutError' || DROPPED_CODES.has(error?.cause?.code)
         if (isRead && dropped && attempt < READ_ATTEMPTS && deadline - now() > RETRY_DELAY_MS) {
+          clearTimeout(timer)
           await sleep(RETRY_DELAY_MS)
           continue
         }
@@ -212,6 +215,7 @@ function pageInfo(kind, info, { page, perPage, length }) {
     !within(info.page, page, page) ||
     // 比请求的还大时，满页会被当成不满的末页
     !within(info.per_page, length, perPage) ||
+    !within(info.count, length, length) ||
     !within(info.total_count, 0) ||
     !within(info.total_pages, 0)
   )
@@ -222,28 +226,32 @@ function pageInfo(kind, info, { page, perPage, length }) {
 /**
  * 读完 page / per_page 分页的列表，`read(page)` 返回一页的正文，`valid` 核对每一项。
  * 总数或总页数说明还有就继续读，读到空页仍不够、或条数与总数不等算读取失败；两者都没给时读到不满一页为止。
+ * 两者可以在任何一页缺省，出现过就一直算数。`filtered` 表示带筛选条件：官方文档把 total_count 定义为不带条件的总数，不拿来判断。
  */
-async function readPages(kind, perPage, read, { id, valid }) {
+async function readPages(kind, perPage, read, { id, valid, filtered = false }) {
   const items = []
-  let first
+  const known = {}
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const { result, result_info } = await read(page)
     if (!Array.isArray(result) || !result.every((item) => isRecord(item) && valid(item)))
       throw malformed(kind, 'list')
     const info = pageInfo(kind, result_info, { page, perPage, length: result.length })
-    first ??= info
-    const { total_count: count, total_pages: pages } = first
-    if (info.total_count !== count || info.total_pages !== pages)
-      throw malformed(kind, 'list', '分页信息前后不一致')
+    for (const key of ['total_count', 'total_pages']) {
+      known[key] ??= info[key]
+      if (info[key] !== undefined && info[key] !== known[key])
+        throw malformed(kind, 'list', '分页信息前后不一致')
+    }
+    const total = filtered ? undefined : known.total_count
+    const pages = known.total_pages
     items.push(...result)
     // 同一页又发了一遍，算进条数会以为读完了
     if (new Set(items.map(id)).size !== items.length) throw malformed(kind, 'list', '分页内容重复')
     const more =
-      count === undefined && pages === undefined
+      total === undefined && pages === undefined
         ? result.length > 0 && result.length >= (info.per_page ?? perPage)
-        : items.length < (count ?? 0) || page < (pages ?? 0)
+        : items.length < (total ?? 0) || page < (pages ?? 0)
     if (more && result.length > 0) continue
-    if (more || (count !== undefined && items.length !== count))
+    if (more || (total !== undefined && items.length !== total))
       throw malformed(kind, 'list', '分页不完整')
     return items
   }
@@ -395,13 +403,12 @@ export function createCloudflareApi({
     return items.map((item) => ({ id: item[id], name: item[name] }))
   }
 
-  /** 有游标就继续读，空页也一样；没有分页信息而又满一页时不能当成读完。 */
+  /** 有游标就继续读，空页也一样，没有游标才算读完。 */
   async function listR2() {
-    const perPage = 1000
     const names = []
     let cursor
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const query = new URLSearchParams({ per_page: String(perPage) })
+      const query = new URLSearchParams({ per_page: '1000' })
       if (cursor) query.set('cursor', cursor)
       const { result, result_info: info } = await read('r2', 'list', `/r2/buckets?${query}`)
       const { buckets } = result
@@ -409,13 +416,16 @@ export function createCloudflareApi({
         throw malformed('r2', 'list')
       names.push(...buckets.map((item) => item.name))
       if (new Set(names).size !== names.length) throw malformed('r2', 'list', '分页内容重复')
-      const known = info !== undefined && info !== null
-      if (known ? !isRecord(info) : buckets.length >= perPage)
+      if (
+        !isRecord(info) ||
+        !Number.isInteger(info.total_count) ||
+        info.total_count < 0 ||
+        !['undefined', 'string'].includes(typeof info.cursor) ||
+        (info.cursor && info.cursor === cursor)
+      )
         throw malformed('r2', 'list', '分页信息不对')
-      const next = info?.cursor ?? ''
-      if (next === '') return names.map((name) => ({ id: name, name }))
-      if (!isText(next) || next === cursor) throw malformed('r2', 'list', '分页信息不对')
-      cursor = next
+      cursor = info.cursor
+      if (!cursor) return names.map((name) => ({ id: name, name }))
     }
     throw malformed('r2', 'list', `分页超过 ${MAX_PAGES} 页`)
   }
@@ -816,7 +826,11 @@ export function createCloudflareDnsApi({
         request(kind, 'list', 'GET', path, {
           query: new URLSearchParams({ ...params, page: String(page), per_page: String(perPage) }),
         }),
-      { id: (item) => item.id, valid: (item) => isName(item.id) && valid(item) },
+      {
+        id: (item) => item.id,
+        valid: (item) => isName(item.id) && valid(item),
+        filtered: Object.keys(params).length > 0,
+      },
     )
 
   /** 只能向本客户端经 findZone 查到的 zone 写入；zone 名取查询结果，不信任调用方给的名字。 */

@@ -274,8 +274,35 @@ test('总数或总页数说明还有时，短页也继续读；对不上算读�
       [page([], { total_count: '2' })],
       [page([], { per_page: 5_000 })],
       [page([], [])],
+      [page([], { count: 1 })],
+      [page(['a'], { count: 2 })],
+      [page(['a'], { count: '1' })],
+      // 两页都给了总数且不同
+      [page(['a'], { total_count: 2 }), page(['b'], { total_count: 3 })],
     ])
       await assert.rejects(paged(pages).client.list(kind), /列表失败：分页/, JSON.stringify(pages))
+    // 总数可以在任何一页缺省
+    for (const [first, second] of [
+      [{ total_count: 2 }, {}],
+      [{}, { total_count: 2 }],
+    ]) {
+      const { client } = paged([
+        page(['a'], { page: 1, per_page: 1, count: 1, ...first }),
+        page(['b'], { page: 2, per_page: 1, count: 1, ...second }),
+      ])
+      assert.equal((await client.list(kind)).length, 2)
+    }
+    // 真实接口的形状：五个字段都给
+    const real = (names) =>
+      page(names, {
+        page: 1,
+        per_page: 20,
+        count: names.length,
+        total_count: names.length,
+        total_pages: names.length,
+      })
+    assert.equal((await paged([real(['a'])]).client.list(kind)).length, 1)
+    assert.deepEqual(await paged([real([])]).client.list(kind), [])
     // 官方文档里分页信息是可选的：没有时读到不满一页为止
     assert.equal((await paged([page(['a'])]).client.list(kind)).length, 1)
   }
@@ -292,7 +319,7 @@ test('R2 只看游标：空页也继续读，游标不动或认不出算读取�
   })
   const { client, queries } = paged([
     buckets([], { cursor: 'one', total_count: 9 }),
-    buckets(['a'], { cursor: 'two' }),
+    buckets(['a'], { cursor: 'two', total_count: 9 }),
     buckets(['b'], { total_count: 9 }),
   ])
   assert.deepEqual(
@@ -303,12 +330,35 @@ test('R2 只看游标：空页也继续读，游标不动或认不出算读取�
     queries.map((query) => query.get('cursor')),
     [null, 'one', 'two'],
   )
-  const full = Array.from({ length: 1_000 }, (_, i) => `n${i}`)
   for (const pages of [
-    [buckets([], { cursor: 'one' })],
-    [buckets(['a'], { cursor: 'one' }), buckets(['a'])],
-    [buckets([], { cursor: 7 })],
-    [buckets(full)],
+    [buckets([], { cursor: 'one', total_count: 0 })],
+    [buckets(['a'], { cursor: 'one', total_count: 1 }), buckets(['a'], { total_count: 1 })],
+    [buckets([], { cursor: 7, total_count: 0 })],
+    [buckets([], { cursor: null, total_count: 0 })],
+    [buckets([])],
+    [buckets([], null)],
+    [buckets([], {})],
+    [buckets([], { total_count: -1 })],
   ])
     await assert.rejects(paged(pages).client.list('r2'), /R2 列表失败：分页/)
+})
+
+test('等待重发时，上一次的计时器已经清掉', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const signals = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    sleep: async () => t.mock.timers.tick(20_000),
+    fetch: async (_input, { signal }) => {
+      signals.push(signal)
+      if (signals.length === 1) throw reset()
+      return Response.json({ success: true, result: { deployments: [] } })
+    },
+  })
+  assert.equal(await client.currentDeployment('web'), null)
+  assert.deepEqual(
+    signals.map((signal) => signal.aborted),
+    [false, false],
+  )
 })
