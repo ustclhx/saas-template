@@ -72,6 +72,8 @@ export const creditHold = pgTable(
       .default('held'),
     refType: text('ref_type', { enum: ['ai_task', 'ai_message', 'agent_turn'] }).notNull(),
     refId: uuid('ref_id').notNull(),
+    // 应用自定的用途短标识（如 report-full），结算时抄到流水；不放用户输入或个人信息
+    purpose: text('purpose'),
     capturedAmount: integer('captured_amount').notNull().default(0),
     overageAbsorbed: integer('overage_absorbed').notNull().default(0),
     overageDebited: integer('overage_debited').notNull().default(0),
@@ -138,6 +140,8 @@ export const creditLedger = pgTable(
     // External references include hashed emails and payment:month keys, not only UUIDs.
     refType: text('ref_type'),
     refId: text('ref_id'),
+    // 抄自所结算预扣的 purpose；预扣没写或不来自预扣结算时为 null
+    purpose: text('purpose'),
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

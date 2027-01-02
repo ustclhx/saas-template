@@ -39,7 +39,7 @@ MCP 端点 SHALL 对每次请求校验 `Authorization: Bearer` 令牌：哈希�
 - **THEN** 返回 429，不执行工具
 
 ### Requirement: 工具与 scope
-`admin:read` 令牌 SHALL 只能调用只读工具：运行时设置读取与列表、AI 模型列表、功能模型、用户搜索与详情、空间列表、订单列表、积分流水、审计列表、业务指标、待确认记录查询。写工具 `settings.set`、`models.update`、`credits.adjust`（空间积分增加或收回批次）与 `refunds.review`（审核已有退款申请）MUST 需要 `admin:write`。读工具返回的字段 MUST 不超出后台页面本来展示的范围，分页与后台列表一致。命中敏感操作清单的写工具调用 MUST 经管理员确认后才执行。系统 MUST NOT 提供删除或封禁用户、模拟登录、创建管理员令牌、退款审核以外的支付平台写操作的工具。
+`admin:read` 令牌 SHALL 只能调用只读工具：运行时设置读取与列表、AI 模型列表、功能模型、用户搜索与详情、空间列表、订单列表、积分流水、审计列表、业务指标、待确认记录查询。写工具 `settings.set`、`models.update`、`credits.adjust`（空间积分增加或收回批次）与 `refunds.review`（审核已有退款申请）MUST 需要 `admin:write`。读工具返回的字段 MUST 不超出后台页面本来展示的范围（积分流水另返回所属批次 `grantId` 与应用写入的用途标识 `purpose`，没有时为 null），分页与后台列表一致。命中敏感操作清单的写工具调用 MUST 经管理员确认后才执行。系统 MUST NOT 提供删除或封禁用户、模拟登录、创建管理员令牌、退款审核以外的支付平台写操作的工具。
 
 #### Scenario: 只读令牌调用写工具
 - **WHEN** 只有 `admin:read` 的令牌调用 `settings.set`

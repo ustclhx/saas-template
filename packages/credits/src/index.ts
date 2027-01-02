@@ -173,6 +173,8 @@ export interface HoldInput {
   amount: number
   refType: CreditHold['refType']
   refId: string
+  /** 固定的英文短标识（如 report-full），结算时抄到流水；不放用户输入或个人信息。 */
+  purpose?: string | null
   expiresAt?: Date | null
 }
 
@@ -406,6 +408,7 @@ async function settle(
         delta: -returned,
         refType: settled.refType,
         refId: settled.refId,
+        purpose: settled.purpose,
       })
     } else {
       await tx
@@ -459,6 +462,7 @@ async function settle(
       delta: -debt,
       refType: settled.refType,
       refId: settled.refId,
+      purpose: settled.purpose,
     })
   }
   if (actualAmount !== undefined) {
@@ -469,6 +473,7 @@ async function settle(
       delta: -(captured + debited),
       refType: settled.refType,
       refId: settled.refId,
+      purpose: settled.purpose,
     })
   }
   return { captured, absorbed, debited, debt }

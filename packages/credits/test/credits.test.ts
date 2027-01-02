@@ -451,7 +451,7 @@ describe('capture and release on PostgreSQL', () => {
       (await db.select().from(creditLedger).where(eq(creditLedger.workspaceId, ws))).filter(
         (l) => l.type === 'consume',
       ),
-    ).toEqual([expect.objectContaining({ delta: -7, userId })])
+    ).toEqual([expect.objectContaining({ delta: -7, userId, purpose: null })])
     await assertInvariant()
   })
 
@@ -507,7 +507,7 @@ describe('capture and release on PostgreSQL', () => {
     'returns to a previously %s grant through cancellation ledger only',
     async (status) => {
       const batch = await grant(db, grantInput(10))
-      const reservation = await hold(db, holdInput(8))
+      const reservation = await hold(db, { ...holdInput(8), purpose: 'report-full' })
       await db.update(creditGrant).set({ status, remaining: 0 }).where(eq(creditGrant.id, batch.id))
       await db.insert(creditLedger).values({
         workspaceId: ws,
@@ -523,6 +523,13 @@ describe('capture and release on PostgreSQL', () => {
           .map((l) => l.delta)
           .sort((a, b) => a - b),
       ).toEqual([-5, -2])
+      // 结算写的流水带用途；事先写的那条与发放不来自预扣，没有用途
+      expect(ledger.filter((l) => l.purpose === 'report-full').map((l) => l.delta)).toEqual(
+        expect.arrayContaining([-5, -3]),
+      )
+      expect(ledger.filter((l) => l.purpose === null).map((l) => l.delta)).toEqual(
+        expect.arrayContaining([10, -2]),
+      )
       expect(
         (await db.select().from(creditGrant).where(eq(creditGrant.id, batch.id)))[0]?.remaining,
       ).toBe(0)
@@ -613,7 +620,7 @@ describe('overage capture on PostgreSQL', () => {
     { balance: 110, actual: 150, absorbed: 20, debited: 10, debt: 20 },
   ])('settles the specified scenario $balance -> $actual', async (scenario) => {
     await grant(db, grantInput(scenario.balance))
-    const reservation = await hold(db, holdInput(100))
+    const reservation = await hold(db, { ...holdInput(100), purpose: 'report-full' })
     const result = await capture(db, {
       workspaceId: ws,
       holdId: reservation.id,
@@ -640,6 +647,13 @@ describe('overage capture on PostgreSQL', () => {
     ])
     expect(ledger.filter((l) => l.type === 'debt').map((l) => l.delta)).toEqual(
       scenario.debt ? [-scenario.debt] : [],
+    )
+    expect(ledger.map((l) => [l.type, l.purpose]).sort()).toEqual(
+      [
+        ['consume', 'report-full'],
+        ...(scenario.debt ? [['debt', 'report-full']] : []),
+        ['grant', null],
+      ].sort(),
     )
     await assertInvariant()
     if (scenario.debt) {

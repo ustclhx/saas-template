@@ -83,12 +83,13 @@ export async function getAdminWorkspaceCreditLedger(
 ) {
   const { items, nextCursor } = await getCreditLedger(db, workspaceId, input)
   return {
-    items: items.map(({ id, createdAt, type, delta, grantId }) => ({
+    items: items.map(({ id, createdAt, type, delta, grantId, purpose }) => ({
       id,
       createdAt,
       type,
       delta,
       grantId,
+      purpose,
     })),
     nextCursor,
   }

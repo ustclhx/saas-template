@@ -267,6 +267,13 @@
       "when": 1798572146027,
       "tag": "0037_recover_signup_bonus",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798900890128,
+      "tag": "0038_credit_purpose",
+      "breakpoints": true
     }
   ]
 }

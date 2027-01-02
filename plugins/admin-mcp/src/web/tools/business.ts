@@ -190,7 +190,7 @@ const creditsLedger = defineAdminTool({
   name: 'credits.ledger',
   scope: 'admin:read',
   description:
-    'List credit ledger entries for a selected workspace. Each entry includes the grantId of the credit batch it belongs to, if any.',
+    'List credit ledger entries for a selected workspace. Each entry includes the grantId of the credit batch it belongs to, if any, and a purpose: the identifier the application set when it reserved the credits, or null if none was set.',
   input: page.extend({ workspaceId: z.uuid() }),
   params: { ...pagingDescriptions, workspaceId: 'UUID of the workspace whose ledger to read.' },
   run: async ({ db }, { workspaceId, ...input }) => {
