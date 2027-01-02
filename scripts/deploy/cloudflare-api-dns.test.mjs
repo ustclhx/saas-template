@@ -609,4 +609,87 @@ describe('Cloudflare DNS 客户端的读取重发与残缺内容', () => {
     await assert.rejects(api.findZone('app.example.org'), /Zone 列表失败：分页信息不对/)
     assert.deepEqual(queried, ['app.example.org'])
   })
+
+  /** zone 与 DNS 清单依次返回给定的正文；记录查过的 zone 名与发出的方法。 */
+  const scripted = ({ zones, records }) => {
+    const queried = []
+    const methods = []
+    const api = createCloudflareDnsApi({
+      token: TOKEN,
+      fetch: async (input, { method }) => {
+        const url = new URL(input)
+        methods.push(method)
+        if (method === 'POST')
+          return Response.json({ success: true, result: { id: 'new', type: 'TXT' } })
+        if (!url.pathname.endsWith('/zones')) return Response.json({ success: true, ...records })
+        const name = url.searchParams.get('name')
+        queried.push(name)
+        return Response.json({ success: true, ...zones[name] })
+      },
+    })
+    const add = async () =>
+      api.ensureRecord(await api.findZone('app.example.org'), {
+        type: 'TXT',
+        name: 'app.example.org',
+        value,
+      })
+    return { api, queried, methods, add }
+  }
+  const zone = { id: ZONE_ID, name: 'example.org', status: 'active' }
+  const child = { id: OTHER_ZONE_ID, name: 'app.example.org', status: 'active' }
+  const one = { page: 1, per_page: 20, count: 1, total_count: 1, total_pages: 1 }
+  const txt = (content) => ({ id: 'r', type: 'TXT', name: 'app.example.org', content })
+
+  it('zone 空页只有大于 0 的总数，或总数小于已返回条数：停下，不改查上一级，不写入', async () => {
+    for (const damaged of [
+      { result: [], result_info: { page: 1, per_page: 20, total_count: 1 } },
+      { result: [child], result_info: { ...one, total_count: 0 } },
+    ]) {
+      const { add, queried, methods } = scripted({
+        zones: {
+          'app.example.org': damaged,
+          'example.org': { result: [zone], result_info: one },
+        },
+        records: { result: [] },
+      })
+      await assert.rejects(add(), /Zone 列表失败：分页不完整/)
+      assert.deepEqual(queried, ['app.example.org'])
+      assert.deepEqual(methods, ['GET'])
+    }
+  })
+
+  it('DNS 空页只有大于 0 的总数，或总数小于已返回条数：停下，不新增记录', async () => {
+    for (const records of [
+      { result: [], result_info: { page: 1, per_page: 100, total_count: 1 } },
+      { result: [txt('"v=spf1 -all"')], result_info: { ...one, total_count: 0 } },
+    ]) {
+      const { add, methods } = scripted({
+        zones: { 'app.example.org': { result: [child], result_info: one } },
+        records,
+      })
+      await assert.rejects(add(), /DNS 记录 列表失败：分页不完整/)
+      assert.deepEqual(methods, ['GET', 'GET'])
+    }
+  })
+
+  it('带条件查询的合法形状照常读完', async () => {
+    const empty = { page: 1, per_page: 20, count: 0, total_count: 0 }
+    for (const info of [{ ...empty, total_pages: 0 }, { ...empty, total_pages: 1 }, undefined]) {
+      const { add, queried, methods } = scripted({
+        zones: {
+          'app.example.org': { result: [], result_info: info },
+          'example.org': { result: [zone], result_info: { ...one, total_count: 2 } },
+        },
+        records: { result: [], result_info: info },
+      })
+      assert.equal((await add()).created, true)
+      assert.deepEqual(queried, ['app.example.org', 'example.org'])
+      assert.deepEqual(methods, ['GET', 'GET', 'GET', 'POST'])
+    }
+    const existing = scripted({
+      zones: { 'app.example.org': { result: [child], result_info: one } },
+      records: { result: [txt(`"${value}"`)], result_info: { ...one, total_count: 2 } },
+    })
+    assert.deepEqual(await existing.add(), { created: false })
+  })
 })

@@ -430,3 +430,30 @@ test('资源清单读到残缺内容：--apply 停下，不创建任何资源', 
     }
   }
 })
+
+test('清单说过还有下一页而那一页是空的：--apply 停下，不创建任何资源', async () => {
+  const { root } = repo(generatedTexts())
+  const fake = fakeCloudflare()
+  const methods = []
+  const result = await exec(root, ['--env', 'staging', '--apply'], {
+    fake: {
+      fetch: async (input, init) => {
+        methods.push(init.method)
+        const url = new URL(input)
+        if (!url.pathname.endsWith('/storage/kv/namespaces')) return fake.fetch(input, init)
+        return Response.json(
+          url.searchParams.get('page') === '1'
+            ? {
+                success: true,
+                result: [{ id: 'other', title: 'other' }],
+                result_info: { page: 1, per_page: 1, count: 1, total_pages: 2 },
+              }
+            : { success: true, result: [], result_info: { page: 2, per_page: 1 } },
+        )
+      },
+    },
+  })
+  assert.equal(result.code, 1, result.all)
+  assert.match(result.err, /^KV 列表失败：分页不完整/)
+  assert.ok(methods.every((method) => method === 'GET'))
+})

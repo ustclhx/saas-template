@@ -226,11 +226,14 @@ function pageInfo(kind, info, { page, perPage, length }) {
 /**
  * 读完 page / per_page 分页的列表，`read(page)` 返回一页的正文，`valid` 核对每一项。
  * 总数或总页数说明还有就继续读，读到空页仍不够、或条数与总数不等算读取失败；两者都没给时读到不满一页为止。
- * 两者可以在任何一页缺省，出现过就一直算数。`filtered` 表示带筛选条件：官方文档把 total_count 定义为不带条件的总数，不拿来判断。
+ * 两者可以在任何一页缺省，出现过就一直算数。`filtered` 表示带筛选条件：官方文档把 total_count 定义为不带条件的总数，
+ * 不拿来判断是否读完，只拦下说不通的：比已读到的还少，或空页只有大于 0 的总数、没有别的字段说明确实没有。
  */
 async function readPages(kind, perPage, read, { id, valid, filtered = false }) {
   const items = []
   const known = {}
+  // 上一页的总数或总页数说过还有
+  let declared = false
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const { result, result_info } = await read(page)
     if (!Array.isArray(result) || !result.every((item) => isRecord(item) && valid(item)))
@@ -250,8 +253,23 @@ async function readPages(kind, perPage, read, { id, valid, filtered = false }) {
       total === undefined && pages === undefined
         ? result.length > 0 && result.length >= (info.per_page ?? perPage)
         : items.length < (total ?? 0) || page < (pages ?? 0)
-    if (more && result.length > 0) continue
-    if (more || (total !== undefined && items.length !== total))
+    if (more && result.length > 0) {
+      declared = total !== undefined || pages !== undefined
+      continue
+    }
+    const contradicted =
+      filtered &&
+      (known.total_count < items.length ||
+        (items.length === 0 &&
+          known.total_count > 0 &&
+          info.count === undefined &&
+          pages === undefined))
+    if (
+      more ||
+      contradicted ||
+      (declared && result.length === 0) ||
+      (total !== undefined && items.length !== total)
+    )
       throw malformed(kind, 'list', '分页不完整')
     return items
   }

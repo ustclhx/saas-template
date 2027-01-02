@@ -362,3 +362,17 @@ test('等待重发时，上一次的计时器已经清掉', async (t) => {
     [false, false],
   )
 })
+
+test('说过还有下一页而那一页是空的：算读取失败；只因满一页才多读的空页照常读完', async () => {
+  for (const kind of ['kv', 'queue', 'hyperdrive']) {
+    const declared = paged([
+      page(['a'], { page: 1, per_page: 1, count: 1, total_pages: 2 }),
+      page([], { page: 2, per_page: 1 }),
+    ])
+    await assert.rejects(declared.client.list(kind), /列表失败：分页不完整/)
+    assert.equal(declared.queries.length, 2)
+    const full = paged([page(['a'], { page: 1, per_page: 1 }), page([], { page: 2, per_page: 1 })])
+    assert.equal((await full.client.list(kind)).length, 1)
+    assert.equal(full.queries.length, 2)
+  }
+})
