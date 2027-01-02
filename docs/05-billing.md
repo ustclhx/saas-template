@@ -324,11 +324,13 @@ const reservation = await hold(db, {
   expiresAt,              // 可省略或传 null
 }) // 余额不足抛 INSUFFICIENT_CREDITS
 
-// 同一个预扣只能结算一次，下面两种按结果选一种，再调一次会抛 HOLD_NOT_ACTIVE
-// 成功：按实际用量结算，返回 { captured, absorbed, debited, debt }，超出部分见下文，差额退回
-await capture(db, { workspaceId, holdId: reservation.id, actualAmount, overage })
-// 失败或取消：全额退回
-await release(db, { workspaceId, holdId: reservation.id })
+// 同一个预扣只能结算一次，再调一次会抛 HOLD_NOT_ACTIVE
+if (succeeded) {
+  // 按实际用量结算，返回 { captured, absorbed, debited, debt }，超出部分见下文，差额退回
+  await capture(db, { workspaceId, holdId: reservation.id, actualAmount, overage })
+} else {
+  await release(db, { workspaceId, holdId: reservation.id }) // 失败或取消：全额退回
+}
 ```
 
 退回的积分只有在原批次仍有效时才回到可用余额；批次已过期或被收回的，写一条 `expire` 或 `revoke` 流水。
