@@ -537,6 +537,24 @@ describe('capture and release on PostgreSQL', () => {
     },
   )
 
+  it.each(['expired', 'revoked'] as const)(
+    'a full release to a previously %s grant keeps the purpose on the cancellation ledger',
+    async (status) => {
+      const batch = await grant(db, grantInput(8))
+      const reservation = await hold(db, { ...holdInput(8), purpose: 'report-full' })
+      await db.update(creditGrant).set({ status }).where(eq(creditGrant.id, batch.id))
+      await release(db, { workspaceId: ws, holdId: reservation.id })
+      const ledger = await db.select().from(creditLedger).where(eq(creditLedger.workspaceId, ws))
+      expect(ledger.map((l) => [l.type, l.delta, l.purpose]).sort()).toEqual(
+        [
+          ['grant', 8, null],
+          [status === 'revoked' ? 'revoke' : 'expire', -8, 'report-full'],
+        ].sort(),
+      )
+      await assertInvariant()
+    },
+  )
+
   it.each(['capture', 'release'] as const)(
     'caller rollback undoes %s, returns and expiry/consume ledger together',
     async (operation) => {

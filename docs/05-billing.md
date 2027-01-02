@@ -317,17 +317,22 @@ from billing_daily_run order by day desc limit 7
 所有 AI 消费都走该模型，文本也一样（先按上限预扣，再按实际结算）：
 
 ```ts
-// packages/credits
-hold(ws, userId, amount, ref, opts?: { purpose?: string; expiresAt?: Date }): Promise<Hold>  // 余额不足抛 INSUFFICIENT_CREDITS
-capture(holdId, actualAmount): Promise<{ captured: number; absorbed: number; debited: number; debt: number }>  // 超出部分见下文；差额自动退回
-release(holdId): Promise<void>                      // 全额退回
+// packages/credits；第三个参数可选，传外层事务 tx 时与调用方的写入一起提交
+const reservation = await hold(db, {
+  workspaceId, userId, amount, refType: 'ai_message', refId,
+  purpose: 'report-full', // 可省略或传 null
+  expiresAt,              // 可省略或传 null
+}) // 余额不足抛 INSUFFICIENT_CREDITS
+await capture(db, { workspaceId, holdId: reservation.id, actualAmount, overage })
+// 返回 { captured, absorbed, debited, debt }；超出部分见下文，差额自动退回
+await release(db, { workspaceId, holdId: reservation.id }) // 全额退回
 ```
 
 各计费方式（按次 / 按 token / 按用量单位，见 06-ai §2）在这一层没有区别：调用方用 `estimateCredits` 算出预扣额，用 `actualCredits` 算出实际额，`packages/credits` 只处理积分数量。按次计费时两者相等，不会产生超额。
 
 **用途标识**：`hold` 可带 `purpose`，结算时写入 `consume`、`debt` 以及退回失效批次的 `expire` / `revoke` 流水，管理员 MCP 的 `credits.ledger` 返回它，用来按用途核对消费。使用固定的英文短标识（如 `report-full`），不放用户输入或个人信息。没写时为 null；模板自带功能不写。它只作标记，不影响扣减、退回与对账，也不在用户的用量页返回。
 
-**状态机**：hold 只允许 `held → captured` 或 `held → released` 两种转换，`capture` / `release` 均以 `UPDATE credit_hold SET status=? WHERE id=? AND status='held'` 开头，影响行数为 0 即抛 `HOLD_NOT_ACTIVE`（调用方据此判断已被其他路径结算，不得重复扣减或退回）。
+**状态机**：hold 只允许 `held → captured` 或 `held → released` 两种转换，`capture` / `release` 先锁住空间的积分、读取并算好各项数额，第一条写入是 `UPDATE credit_hold SET status=? WHERE id=? AND status='held'`；已不是 `held` 或影响行数为 0 即抛 `HOLD_NOT_ACTIVE`（调用方据此判断已被其他路径结算，不得重复扣减或退回）。
 
 ### 超额容忍（actual > held）
 
