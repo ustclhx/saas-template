@@ -43,7 +43,7 @@
   "admin_mcp_name_placeholder": "如 Claude Code · 工作笔记本",
   "admin_mcp_scopes": "权限",
   "admin_mcp_scope_read_title": "读取（必选）",
-  "admin_mcp_scope_read_description": "设置、模型、用户、订单、积分流水、审计与指标，字段与后台页面一致",
+  "admin_mcp_scope_read_description": "可读取设置、AI 模型、用户、订单、积分流水、作品、审计日志与指标。",
   "admin_mcp_scope_write_description": "可直接修改设置与 AI 模型、标记测试账号、审核作品。修改密钥设置与模型定价、调整积分、审核退款需你在后台确认后才执行。不能封禁或删除用户。",
   "admin_mcp_term": "有效期",
   "admin_mcp_term_days": "{days} 天",
