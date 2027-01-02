@@ -43,7 +43,7 @@
   "admin_mcp_name_placeholder": "e.g. Claude Code · work laptop",
   "admin_mcp_scopes": "Scopes",
   "admin_mcp_scope_read_title": "Read (required)",
-  "admin_mcp_scope_read_description": "Settings, models, users, orders, credit ledger, audit and metrics, with the same fields as the admin pages",
+  "admin_mcp_scope_read_description": "Can read settings, AI models, users, orders, the credit ledger, works, the audit log, and metrics.",
   "admin_mcp_scope_write_description": "Can directly change settings and AI models, mark test accounts, and moderate works. Changing secret settings or model pricing, adjusting credits, and reviewing refunds require your confirmation in the admin console. Cannot ban or delete users.",
   "admin_mcp_term": "Expires in",
   "admin_mcp_term_days": "{days} days",

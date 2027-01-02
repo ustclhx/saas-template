@@ -60,10 +60,10 @@ credit_ledger (只增不改的流水)
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `credit_grant` | id, ws, source(`subscription`/`purchase`/`signup`/`admin`/`refund`/`promo`), **source_ref** , **payment_id** null, amount, **remaining**, expires_at null, status(`active`/`expired`/`revoked`) | unique(source, source_ref) 保证幂等（年付按月批次的 source_ref 为 `{payment.id}:{n}`）；`payment_id` 便于退款时找回所有相关批次；索引 (ws, status, expires_at) |
-| `credit_hold` | id, ws, user_id, amount, status(`held`/`captured`/`released`), ref_type(`ai_task`/`ai_message`/`agent_turn`), ref_id, captured_amount, **overage_absorbed**, **overage_debited**, **overage_debt**, expires_at null | 状态只能从 `held` 转出一次；三个 overage 字段分别记录超出预扣后平台承担 / 从余额补扣 / 记为欠费的量（见 05-billing「超额容忍」，平台承担量也用于计算空间当日额度）；超时处理按 ref_type 区分（见 05-billing「超时回收」），`ai_task` 的 hold 不设 expires_at |
+| `credit_hold` | id, ws, user_id, amount, status(`held`/`captured`/`released`), ref_type(`ai_task`/`ai_message`/`agent_turn`), ref_id, purpose null, captured_amount, **overage_absorbed**, **overage_debited**, **overage_debt**, expires_at null | 状态只能从 `held` 转出一次；三个 overage 字段分别记录超出预扣后平台承担 / 从余额补扣 / 记为欠费的量（见 05-billing「超额容忍」，平台承担量也用于计算空间当日额度）；超时处理按 ref_type 区分（见 05-billing「超时回收」），`ai_task` 的 hold 不设 expires_at；`purpose` 是应用自定的用途标识（见 05-billing「预扣-结算」） |
 | `credit_debt` | ws (pk), amount, updated_at | 空间欠费；`amount > 0` 时禁止新的 hold，下一次发放积分时优先偿还 |
 | `credit_hold_allocation` | hold_id, grant_id, amount | 结算/释放时按分配原路退回 |
-| `credit_ledger` | id, ws, user_id null, grant_id null, **delta**(+/-), type(`grant`/`consume`/`expire`/`refund`/`revoke`/`adjust`/`debt`/`debt_repay`), ref_type, ref_id, note, created_at | 审计与用量统计的唯一依据，不做 update/delete |
+| `credit_ledger` | id, ws, user_id null, grant_id null, **delta**(+/-), type(`grant`/`consume`/`expire`/`refund`/`revoke`/`adjust`/`debt`/`debt_repay`), ref_type, ref_id, purpose null, note, created_at | 审计与用量统计的唯一依据，不做 update/delete；`purpose` 在结算时抄自预扣，其他流水为 null |
 | `signup_bonus_ip_claim` | user_id (pk), **net_hash**, created_at | 注册赠送的同网络计数。`net_hash` 是网段的带密钥摘要，不存 IP；用户删号后仍保留，35 天后由每日任务清理 |
 
 余额 = `sum(remaining) where ws=? and status='active' and (expires_at is null or expires_at > now())`。

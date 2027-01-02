@@ -76,6 +76,7 @@ describe('customer data visibility', () => {
           grantId: 'grant-uuid',
           refType: 'ai_message',
           refId: 'msg-uuid',
+          purpose: 'report-full',
           createdAt: new Date(0),
         },
         {
@@ -138,6 +139,8 @@ describe('customer data visibility', () => {
       'refId',
       'grantId',
       'refType',
+      'purpose',
+      'report-full',
       'mystery',
     ])
       expect(json).not.toContain(internal)

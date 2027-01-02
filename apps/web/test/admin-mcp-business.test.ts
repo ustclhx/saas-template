@@ -271,13 +271,13 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
         await sql`insert into purchase(id,workspace_id,user_id,plan_id,plan_price_id,provider,provider_order_id,status,amount,currency,raw,created_at)
         values(${newId()},${workspaceId},${userId},${planId},${priceId},'stripe',${workspaceId},'paid',500,'USD','{"private":true}'::jsonb,${at.toISOString()})`
       }
-      for (const [workspaceId, delta] of [
-        [active, 1],
-        [active, 2],
-        [deleted, 3],
+      for (const [workspaceId, type, delta, purpose] of [
+        [active, 'grant', 1, null],
+        [active, 'consume', -1, 'report-full'],
+        [deleted, 'grant', 3, null],
       ] as const) {
-        await sql`insert into credit_ledger(id,workspace_id,type,delta,note,created_at)
-        values(${newId()},${workspaceId},'grant',${delta},'internal note',${at.toISOString()})`
+        await sql`insert into credit_ledger(id,workspace_id,type,delta,purpose,note,created_at)
+        values(${newId()},${workspaceId},${type},${delta},${purpose},'internal note',${at.toISOString()})`
       }
       const orders = await call('orders.list', { workspaceId: deleted })
       const json = (value: unknown) => JSON.parse(JSON.stringify(value))
@@ -325,7 +325,9 @@ describe.skipIf(!templateConfig.plugins['admin-mcp'])('管理员 MCP 只读业�
         type: 'grant',
         delta: 1,
         grantId: null,
+        purpose: null,
       })
+      expect(latest).toMatchObject({ type: 'consume', delta: -1, purpose: 'report-full' })
 
       // 批次列表同样按空间隔离，并可按状态筛选；收回时的 grantId 取自这里
       const grantIds = { active: newId(), revoked: newId(), other: newId() }
