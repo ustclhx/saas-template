@@ -289,7 +289,12 @@ test('a hung first query is cut at the 15-second cap even with a longer overall 
         reject(init.signal.reason)
       }),
     )
-  const api = createCloudflareApi({ token: 'tok', accountId: 'acct', fetch })
+  const api = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch,
+    sleep: async () => {},
+  })
   // 调用方给 120 秒（总时限剩余），单次仍不超过 15 秒
   const pending = api.currentDeployment('jobs-production', { timeoutMs: 120_000 })
   const settled = pending.then(
@@ -303,8 +308,11 @@ test('a hung first query is cut at the 15-second cap even with a longer overall 
   t.mock.timers.tick(1)
   await flush()
   const cutAt15s = aborted
-  // 失败时也把挂起的请求放掉，测试立即结束而不是挂住
-  t.mock.timers.tick(200_000)
+  // 超时也算没收到响应，会重发；把后两次（以及失败时挂起的请求）放掉
+  for (let i = 0; i < 2; i += 1) {
+    await flush()
+    t.mock.timers.tick(200_000)
+  }
   assert.equal(cutAt15s, true, '首笔查询没有在 15 秒时中止')
   assert.match(await settled, /Worker 部署 列表失败：请求超时/)
 })

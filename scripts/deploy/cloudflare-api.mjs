@@ -3,15 +3,16 @@
  * 只覆盖 KV、R2、Queues、Hyperdrive 的列表与创建；列表翻完全部分页后由调用方按名称精确匹配。
  * 错误只保留 HTTP 状态与 Cloudflare 错误码，不回显响应正文、请求体或连接串。
  *
- * 接口与权限名核对自官方 API 参考（2026-11-25）：
+ * 接口与权限名核对自官方 API 参考（2026-11-25，分页规则复核于 2027-01-02）：
  * - KV：https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/list/ 、…/create/
- *   page / per_page ≤ 1000，result 为数组（id、title）；同名 title 创建返回 400。
+ *   page / per_page ≤ 1000，result 为数组（id、title）；result_info 可选，有 total_count、没有 total_pages；同名 title 创建返回 400。
  * - R2：https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/list/ 、…/create/
- *   cursor 分页（result_info.cursor），result 为 { buckets: [{ name, … }] }，桶没有单独的 ID。
+ *   只按游标翻页，per_page ≤ 1000，result_info.cursor 用来取下一页；total_count 是最终一致的，不拿来核对。
+ *   result 为 { buckets: [{ name, … }] }，桶没有单独的 ID。
  * - Queues：https://developers.cloudflare.com/api/resources/queues/methods/list/ 、…/create/
- *   page / per_page ≤ 500，result 为数组（queue_id、queue_name）。
+ *   page / per_page ≤ 500，result 为数组（queue_id、queue_name）；result_info 可选，有 total_count 与 total_pages。
  * - Hyperdrive：https://developers.cloudflare.com/api/resources/hyperdrive/subresources/configs/methods/list/ 、…/create/
- *   page / per_page ≤ 100，result 为数组（id、name）；创建体为 name、origin、caching。
+ *   page / per_page ≤ 100，result 为数组（id、name）；result_info 可选，有 total_count、没有 total_pages；创建体为 name、origin、caching。
  * - Worker 部署（发布后核对，只读）：https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/
  *   GET /workers/scripts/{script_name}/deployments，result.deployments 第一项是当前承接流量的部署，
  *   其 versions 为 [{ version_id, percentage }]；Workers Scripts Read 或 Write 均可读取（核对于 2026-12-18）。
@@ -37,7 +38,8 @@
  * - Zone 与 DNS 记录：https://developers.cloudflare.com/api/zones/methods/list/ 、https://developers.cloudflare.com/api/dns/records/methods/list/
  *   GET /zones?name=&account.id=&status=active、GET /zones/{zone_id}/dns_records?name.exact=；需要 Zone Read、DNS Read。
  *
- * 发布用的读取一律严格：空正文、缺 result、类型不对或分页不完整都算读取失败，只有合法的空数组才算「没有」。
+ * 读取一律严格：正文断开、空正文、缺 result、类型不对或分页不完整都算读取失败，只有合法的空数组才算「没有」。
+ * 只读 GET 没收到响应时最多共发 READ_ATTEMPTS 次；收到任何 HTTP 响应都不重发，写请求只发一次。
  */
 
 const API_BASE = 'https://api.cloudflare.com/client/v4'
@@ -47,8 +49,25 @@ const MAX_PAGES = 200
 const DEFAULT_PER_PAGE = 20
 /** 单个主机名或单个 Worker 的自定义域名一次读完；超过就停下，不翻页。 */
 const DOMAINS_PER_PAGE = 100
-/** 发布用的只读请求的单次时限 */
+/** 只读请求每次发送的时限（含读正文） */
 export const DEPLOYMENT_TIMEOUT_MS = 15_000
+/** 只读请求没收到响应时最多共发几次，以及两次之间等多久 */
+const READ_ATTEMPTS = 3
+const RETRY_DELAY_MS = 1_000
+/** 说明没收到响应、可以重发的错误码；其他错误（如参数不对、被重定向）重发也不会好 */
+const DROPPED_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+])
 
 /** 各资源读取 / 创建所需的令牌权限（官方 API 参考的 Token permissions，取最小的一项）。 */
 export const PERMISSIONS = {
@@ -88,8 +107,9 @@ const ACTION_LABELS = { create: '创建', list: '列表', read: '读取', verify
 
 /** 只留系统错误码或错误类名；异常里的其他文字可能带请求内容。 */
 function networkReason(error) {
+  if (error?.name === 'TimeoutError') return '请求超时'
   const name = String(error?.cause?.code ?? error?.name ?? '')
-  return `网络错误（${/^(?:E[A-Z]+|UND_ERR_[A-Z_]+|[A-Za-z]*(?:Error|Exception))$/.test(name) ? name : 'unknown'}）`
+  return `网络错误（${/^(?:E[A-Z_]+|UND_ERR_[A-Z_]+|[A-Za-z]*(?:Error|Exception))$/.test(name) ? name : 'unknown'}）`
 }
 
 export class CloudflareApiError extends Error {
@@ -113,6 +133,122 @@ export class CloudflareApiError extends Error {
 
 const isText = (value) => typeof value === 'string' && value !== ''
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isName = (value) => isText(value) && value.trim() !== ''
+const malformed = (kind, action, reason = '返回内容不完整或格式不对') =>
+  new CloudflareApiError({ kind, action, reason })
+
+/**
+ * 两个客户端共用的发送：返回解析后的正文。GET 每次发送限时 DEPLOYMENT_TIMEOUT_MS，没收到响应时重发；
+ * `timeoutMs` 是调用方的剩余时间，连同重发一起不超过它。
+ * 都不跟随重定向：令牌在请求头里，不能转给别的地址；跟随 307 / 308 也等于把写请求再发一次。
+ */
+async function send(
+  { token, fetch, sleep = defaultSleep, now = () => performance.now() },
+  { kind, action, url, method = 'GET', body, timeoutMs = Number.POSITIVE_INFINITY },
+) {
+  const isRead = method === 'GET'
+  const deadline = now() + timeoutMs
+  for (let attempt = 1; ; attempt += 1) {
+    const left = deadline - now()
+    if (left <= 0) throw new CloudflareApiError({ kind, action, reason: '请求超时' })
+    const controller = new AbortController()
+    const timer =
+      isRead &&
+      setTimeout(
+        () => controller.abort(new DOMException('timeout', 'TimeoutError')),
+        Math.min(left, DEPLOYMENT_TIMEOUT_MS),
+      )
+    try {
+      let response
+      try {
+        response = await fetch(url, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(body ? { 'content-type': 'application/json' } : {}),
+          },
+          body: body ? JSON.stringify(body) : undefined,
+          redirect: 'error',
+          ...(isRead && { signal: controller.signal }),
+        })
+      } catch (error) {
+        const dropped = error?.name === 'TimeoutError' || DROPPED_CODES.has(error?.cause?.code)
+        if (isRead && dropped && attempt < READ_ATTEMPTS && deadline - now() > RETRY_DELAY_MS) {
+          await sleep(RETRY_DELAY_MS)
+          continue
+        }
+        // 只保留错误类别，不带可能回显请求内容的消息
+        throw new CloudflareApiError({ kind, action, reason: networkReason(error) })
+      }
+      let payload = null
+      try {
+        payload = await response.json()
+      } catch (error) {
+        if (response.ok && error?.name === 'TimeoutError')
+          throw new CloudflareApiError({ kind, action, reason: '请求超时' })
+      }
+      const codes = (Array.isArray(payload?.errors) ? payload.errors : [])
+        .map((item) => item?.code)
+        .filter((code) => Number.isInteger(code))
+      if (!response.ok || payload?.success === false)
+        throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
+      // 正文断在中途、为空或不是 JSON 时 payload 是 null，不能当成「没有」
+      if (isRead && (payload?.result === undefined || payload.result === null))
+        throw malformed(kind, action)
+      return payload ?? {}
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
+
+/** 分页字段在文档里都是可选的；给了就得对得上，否则会把没读完的当成读完。 */
+function pageInfo(kind, info, { page, perPage, length }) {
+  if (info === undefined || info === null) return {}
+  const within = (value, min, max = Number.POSITIVE_INFINITY) =>
+    value === undefined || (Number.isInteger(value) && value >= min && value <= max)
+  if (
+    !isRecord(info) ||
+    !within(info.page, page, page) ||
+    // 比请求的还大时，满页会被当成不满的末页
+    !within(info.per_page, length, perPage) ||
+    !within(info.total_count, 0) ||
+    !within(info.total_pages, 0)
+  )
+    throw malformed(kind, 'list', '分页信息不对')
+  return info
+}
+
+/**
+ * 读完 page / per_page 分页的列表，`read(page)` 返回一页的正文，`valid` 核对每一项。
+ * 总数或总页数说明还有就继续读，读到空页仍不够、或条数与总数不等算读取失败；两者都没给时读到不满一页为止。
+ */
+async function readPages(kind, perPage, read, { id, valid }) {
+  const items = []
+  let first
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const { result, result_info } = await read(page)
+    if (!Array.isArray(result) || !result.every((item) => isRecord(item) && valid(item)))
+      throw malformed(kind, 'list')
+    const info = pageInfo(kind, result_info, { page, perPage, length: result.length })
+    first ??= info
+    const { total_count: count, total_pages: pages } = first
+    if (info.total_count !== count || info.total_pages !== pages)
+      throw malformed(kind, 'list', '分页信息前后不一致')
+    items.push(...result)
+    // 同一页又发了一遍，算进条数会以为读完了
+    if (new Set(items.map(id)).size !== items.length) throw malformed(kind, 'list', '分页内容重复')
+    const more =
+      count === undefined && pages === undefined
+        ? result.length > 0 && result.length >= (info.per_page ?? perPage)
+        : items.length < (count ?? 0) || page < (pages ?? 0)
+    if (more && result.length > 0) continue
+    if (more || (count !== undefined && items.length !== count))
+      throw malformed(kind, 'list', '分页不完整')
+    return items
+  }
+  throw malformed(kind, 'list', `分页超过 ${MAX_PAGES} 页`)
+}
 
 /**
  * 解析 Postgres 连接串为 Hyperdrive origin。连接串只在内存中拆分，
@@ -150,64 +286,18 @@ export function createCloudflareApi({
   accountId,
   fetch = globalThis.fetch,
   base = API_BASE,
+  sleep,
+  now,
 }) {
   if (!token || !accountId) throw new Error('需要 CLOUDFLARE_API_TOKEN 与 CLOUDFLARE_ACCOUNT_ID')
   const root = `${base}/accounts/${encodeURIComponent(accountId)}`
 
-  async function request(kind, action, path, { method = 'GET', body, signal, prefix = root } = {}) {
-    let response
-    try {
-      response = await fetch(`${prefix}${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        ...(signal && { signal }),
-      })
-    } catch (error) {
-      if (error?.name === 'TimeoutError')
-        throw new CloudflareApiError({ kind, action, reason: '请求超时' })
-      // 只保留错误类别，不带可能回显请求内容的消息
-      throw new CloudflareApiError({
-        kind,
-        action,
-        reason: networkReason(error),
-      })
-    }
-    let payload = null
-    try {
-      payload = await response.json()
-    } catch (error) {
-      if (error?.name === 'TimeoutError')
-        throw new CloudflareApiError({ kind, action, reason: '请求超时' })
-    }
-    const codes = (payload?.errors ?? [])
-      .map((item) => item?.code)
-      .filter((code) => Number.isInteger(code))
-    if (!response.ok || payload?.success === false)
-      throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
-    return payload ?? {}
-  }
+  const request = (kind, action, path, { prefix = root, ...options } = {}) =>
+    send({ token, fetch, sleep, now }, { ...options, kind, action, url: `${prefix}${path}` })
 
-  /** 只读请求加单次限时：取 `timeoutMs`（调用方剩余时间）与 DEPLOYMENT_TIMEOUT_MS 的较小值，调用方放不宽单次上限。 */
-  async function read(kind, action, path, { timeoutMs = DEPLOYMENT_TIMEOUT_MS, prefix } = {}) {
-    const limit = Math.max(1, Math.min(timeoutMs, DEPLOYMENT_TIMEOUT_MS))
-    const controller = new AbortController()
-    const timer = setTimeout(
-      () => controller.abort(new DOMException('timeout', 'TimeoutError')),
-      limit,
-    )
-    try {
-      return await request(kind, action, path, { signal: controller.signal, prefix })
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  const malformed = (kind, action, reason = '返回内容不完整或格式不对') =>
-    new CloudflareApiError({ kind, action, reason })
+  /** 只发 GET：调用方给的选项里只取 `timeoutMs` 与 `prefix`。 */
+  const read = (kind, action, path, { timeoutMs, prefix } = {}) =>
+    request(kind, action, path, { timeoutMs, prefix })
 
   /** 读单个对象；`valid` 核对调用方要用的字段，不符合就算读取失败。 */
   async function readObject(kind, path, options, valid = () => true) {
@@ -294,34 +384,40 @@ export function createCloudflareApi({
     return found
   }
 
-  /** page / per_page 分页：直到本页不满、达到 total_count 或 total_pages。 */
-  async function listPaged(kind, path, perPage, map) {
-    const items = []
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const payload = await request(kind, 'list', `${path}?page=${page}&per_page=${perPage}`)
-      const result = Array.isArray(payload.result) ? payload.result : []
-      items.push(...result.map(map))
-      const info = payload.result_info ?? {}
-      if (result.length === 0 || result.length < (info.per_page ?? perPage)) return items
-      if (typeof info.total_count === 'number' && items.length >= info.total_count) return items
-      if (typeof info.total_pages === 'number' && page >= info.total_pages) return items
-    }
-    throw new CloudflareApiError({ kind, action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
+  /** 资源清单的每一项都要认得出 ID 与名称，否则会被当成资源不存在而重复创建。 */
+  async function listPaged(kind, path, perPage, [id, name]) {
+    const items = await readPages(
+      kind,
+      perPage,
+      (page) => read(kind, 'list', `${path}?page=${page}&per_page=${perPage}`),
+      { id: (item) => item[id], valid: (item) => isName(item[id]) && isName(item[name]) },
+    )
+    return items.map((item) => ({ id: item[id], name: item[name] }))
   }
 
+  /** 有游标就继续读，空页也一样；没有分页信息而又满一页时不能当成读完。 */
   async function listR2() {
-    const items = []
+    const perPage = 1000
+    const names = []
     let cursor
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const query = new URLSearchParams({ per_page: '1000' })
+      const query = new URLSearchParams({ per_page: String(perPage) })
       if (cursor) query.set('cursor', cursor)
-      const payload = await request('r2', 'list', `/r2/buckets?${query}`)
-      const buckets = payload.result?.buckets ?? []
-      items.push(...buckets.map((item) => ({ id: item.name, name: item.name })))
-      cursor = payload.result_info?.cursor
-      if (!cursor || buckets.length === 0) return items
+      const { result, result_info: info } = await read('r2', 'list', `/r2/buckets?${query}`)
+      const { buckets } = result
+      if (!Array.isArray(buckets) || !buckets.every((item) => isName(item?.name)))
+        throw malformed('r2', 'list')
+      names.push(...buckets.map((item) => item.name))
+      if (new Set(names).size !== names.length) throw malformed('r2', 'list', '分页内容重复')
+      const known = info !== undefined && info !== null
+      if (known ? !isRecord(info) : buckets.length >= perPage)
+        throw malformed('r2', 'list', '分页信息不对')
+      const next = info?.cursor ?? ''
+      if (next === '') return names.map((name) => ({ id: name, name }))
+      if (!isText(next) || next === cursor) throw malformed('r2', 'list', '分页信息不对')
+      cursor = next
     }
-    throw new CloudflareApiError({ kind: 'r2', action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
+    throw malformed('r2', 'list', `分页超过 ${MAX_PAGES} 页`)
   }
 
   return {
@@ -338,10 +434,10 @@ export function createCloudflareApi({
       )
       const deployments = payload.result?.deployments
       if (!Array.isArray(deployments)) throw malformed('deployment', 'list')
+      if (deployments.length === 0) return null
       const [current] = deployments
-      if (!current) return null
       if (
-        !Array.isArray(current.versions) ||
+        !Array.isArray(current?.versions) ||
         !current.versions.every(
           (item) => isText(item?.version_id) && Number.isFinite(item.percentage),
         )
@@ -505,22 +601,13 @@ export function createCloudflareApi({
     list(kind) {
       switch (kind) {
         case 'kv':
-          return listPaged('kv', '/storage/kv/namespaces', 1000, (item) => ({
-            id: item.id,
-            name: item.title,
-          }))
+          return listPaged('kv', '/storage/kv/namespaces', 1000, ['id', 'title'])
         case 'r2':
           return listR2()
         case 'queue':
-          return listPaged('queue', '/queues', 500, (item) => ({
-            id: item.queue_id,
-            name: item.queue_name,
-          }))
+          return listPaged('queue', '/queues', 500, ['queue_id', 'queue_name'])
         case 'hyperdrive':
-          return listPaged('hyperdrive', '/hyperdrive/configs', 100, (item) => ({
-            id: item.id,
-            name: item.name,
-          }))
+          return listPaged('hyperdrive', '/hyperdrive/configs', 100, ['id', 'name'])
         default:
           throw new Error(`不支持的资源种类 ${kind}`)
       }
@@ -582,7 +669,7 @@ export function createCloudflareApi({
  * - 列出 zone：https://developers.cloudflare.com/api/resources/zones/methods/list/
  *   GET /zones?name=<名称>（精确匹配），per_page 5–50；需要 Zone Read。
  * - 列出记录：https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/
- *   GET /zones/{zone_id}/dns_records?type=&name.exact=；需要 DNS Read。
+ *   GET /zones/{zone_id}/dns_records?type=&name.exact=；需要 DNS Read。不传 cursor 时按 page / per_page 翻页（复核于 2027-01-02）。
  * - 新增记录：https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/
  *   POST /zones/{zone_id}/dns_records，ttl 为 1 表示自动；需要 DNS Write（控制台显示为 Zone · DNS · Edit）。
  * - TXT 内容带引号：https://developers.cloudflare.com/dns/manage-dns-records/reference/dns-record-types/#txt
@@ -703,60 +790,34 @@ const normalizeValue = (type, value) =>
  * 创建 DNS 客户端。返回的对象只暴露白名单内的操作，令牌只在闭包中，不出现在返回值里。
  * `fetch` 可注入，测试用假实现。
  */
-export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base = API_BASE }) {
+export function createCloudflareDnsApi({
+  token,
+  fetch = globalThis.fetch,
+  base = API_BASE,
+  sleep,
+  now,
+}) {
   if (!token) throw new Error('需要 Cloudflare API 令牌')
 
   async function request(kind, action, method, path, { query, body, zoneName } = {}) {
     assertDnsRequestAllowed(method, path, body, { zoneName })
-    let response
-    try {
-      response = await fetch(`${base}${path}${query ? `?${query}` : ''}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-        // 不跟随重定向：令牌在请求头里，不能被转发到别的地址
-        redirect: 'error',
-      })
-    } catch (error) {
-      throw new CloudflareApiError({
-        kind,
-        action,
-        reason: networkReason(error),
-      })
-    }
-    let payload = null
-    try {
-      payload = await response.json()
-    } catch {}
-    const codes = (payload?.errors ?? [])
-      .map((item) => item?.code)
-      .filter((code) => Number.isInteger(code))
-    if (!response.ok || payload?.success === false)
-      throw new CloudflareApiError({ kind, action, status: response.status || undefined, codes })
-    return payload ?? {}
+    return send(
+      { token, fetch, sleep, now },
+      { kind, action, url: `${base}${path}${query ? `?${query}` : ''}`, method, body },
+    )
   }
 
-  async function listAll(kind, path, params, perPage) {
-    const items = []
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const query = new URLSearchParams({
-        ...params,
-        page: String(page),
-        per_page: String(perPage),
-      })
-      const payload = await request(kind, 'list', 'GET', path, { query })
-      const result = Array.isArray(payload.result) ? payload.result : []
-      items.push(...result)
-      const info = payload.result_info ?? {}
-      if (result.length === 0 || result.length < (info.per_page ?? perPage)) return items
-      if (typeof info.total_count === 'number' && items.length >= info.total_count) return items
-      if (typeof info.total_pages === 'number' && page >= info.total_pages) return items
-    }
-    throw new CloudflareApiError({ kind, action: 'list', reason: `分页超过 ${MAX_PAGES} 页` })
-  }
+  /** 没按条件过滤、或认不出的内容算读取失败：当成「没有」会写进上一级 zone，或重复新增记录。 */
+  const listAll = (kind, path, params, perPage, valid) =>
+    readPages(
+      kind,
+      perPage,
+      (page) =>
+        request(kind, 'list', 'GET', path, {
+          query: new URLSearchParams({ ...params, page: String(page), per_page: String(perPage) }),
+        }),
+      { id: (item) => item.id, valid: (item) => isName(item.id) && valid(item) },
+    )
 
   /** 只能向本客户端经 findZone 查到的 zone 写入；zone 名取查询结果，不信任调用方给的名字。 */
   const knownZones = new Map()
@@ -781,8 +842,12 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
   /** 按访问域名找 zone：最长后缀优先；同名多个时优先 active。找不到返回 null。 */
   async function findZone(hostname) {
     for (const name of zoneCandidates(hostname)) {
-      const zones = (await listAll('zone', '/zones', { name }, 50)).filter(
-        (zone) => normalizeHost(zone.name) === name,
+      const zones = await listAll(
+        'zone',
+        '/zones',
+        { name },
+        50,
+        (zone) => normalizeHost(zone.name) === name && isText(zone.status),
       )
       if (zones.length === 0) continue
       const zone = zones.find((item) => item.status === 'active') ?? zones[0]
@@ -797,7 +862,17 @@ export function createCloudflareDnsApi({ token, fetch = globalThis.fetch, base =
     const params = {}
     if (type) params.type = type
     if (name) params['name.exact'] = normalizeHost(name)
-    const records = await listAll('dns', zonePath(zoneId), params, 100)
+    const records = await listAll(
+      'dns',
+      zonePath(zoneId),
+      params,
+      100,
+      (record) =>
+        (type ? record.type === type : isText(record.type)) &&
+        (name ? normalizeHost(record.name) === normalizeHost(name) : isText(record.name)) &&
+        // 判断是否已有同值记录只看这两类的内容
+        (!['TXT', 'CNAME'].includes(record.type) || isText(record.content)),
+    )
     return records.map((record) => ({
       id: record.id,
       type: record.type,

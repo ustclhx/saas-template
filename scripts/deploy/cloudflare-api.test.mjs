@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import {
   CloudflareApiError,
@@ -134,6 +135,7 @@ test('network failures keep only the error category', async () => {
   const client = createCloudflareApi({
     token: 'tok',
     accountId: 'acct',
+    sleep: async () => {},
     fetch: async () => {
       throw new TypeError('fetch failed for https://api.cloudflare.com?token=tok', {
         cause: { code: 'ENOTFOUND' },
@@ -146,4 +148,167 @@ test('network failures keep only the error category', async () => {
     return true
   })
   assert.throws(() => createCloudflareApi({ token: '', accountId: 'a' }), /CLOUDFLARE_API_TOKEN/)
+})
+
+const reset = (code = 'ECONNRESET') => new TypeError('fetch failed', { cause: { code } })
+
+/** 前 `drops` 次没收到响应，之后交给假接口；记录发出的方法。 */
+function flaky(drops, { fake = fakeCloudflare(), error = reset, ...options } = {}) {
+  const sent = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    sleep: async () => {},
+    ...options,
+    fetch: async (input, init) => {
+      sent.push(init.method)
+      if (sent.length <= drops) throw error()
+      return fake.fetch(input, init)
+    },
+  })
+  return { client, sent }
+}
+
+test('只读请求没收到响应时重发，最多共发三次', async () => {
+  const timeout = () => new DOMException('timeout', 'TimeoutError')
+  for (const error of [reset, () => reset('UND_ERR_CONNECT_TIMEOUT'), timeout]) {
+    const fake = fakeCloudflare({ kv: [{ id: 'k', title: 'cache' }] })
+    const once = flaky(1, { fake, error })
+    assert.deepEqual(await once.client.list('kv'), [{ id: 'k', name: 'cache' }])
+    assert.equal(once.sent.length, 2)
+  }
+  const down = flaky(3)
+  await assert.rejects(down.client.currentDeployment('web'), /网络错误（ECONNRESET）/)
+  assert.equal(down.sent.length, 3)
+})
+
+test('重发不超过调用方给的总时限', async () => {
+  // 剩余时间不够等：不等，也不再发
+  const short = flaky(3)
+  await assert.rejects(short.client.currentDeployment('web', { timeoutMs: 500 }), /ECONNRESET/)
+  assert.equal(short.sent.length, 1)
+  // 等待拖过了时限：不再发
+  let clock = 0
+  const late = flaky(3, {
+    now: () => clock,
+    sleep: async () => {
+      clock += 2_000
+    },
+  })
+  await assert.rejects(late.client.currentDeployment('web', { timeoutMs: 1_500 }), /请求超时/)
+  assert.equal(late.sent.length, 1)
+})
+
+test('写请求、收到的任何响应与用法错误都只发一次', async () => {
+  for (const [kind, options] of [
+    ['kv'],
+    ['r2'],
+    ['queue'],
+    ['hyperdrive', { connectionString: SECRET_URL }],
+  ]) {
+    const write = flaky(1)
+    await assert.rejects(write.client.create(kind, 'name', options), /ECONNRESET/)
+    assert.deepEqual(write.sent, ['POST'])
+  }
+  for (const status of [302, 404, 429, 500]) {
+    const answered = flaky(0, {
+      fake: { fetch: async () => new Response('not json', { status }) },
+    })
+    await assert.rejects(answered.client.list('kv'), new RegExp(`HTTP ${status}`))
+    assert.equal(answered.sent.length, 1)
+  }
+  const misuse = flaky(1, { error: () => reset('UND_ERR_INVALID_ARG') })
+  await assert.rejects(misuse.client.list('kv'), /UND_ERR_INVALID_ARG/)
+  assert.equal(misuse.sent.length, 1)
+})
+
+test('不跟随重定向，也不当成断线重发', async (t) => {
+  const hits = []
+  const server = createServer((request, response) => {
+    hits.push(request.url)
+    response.writeHead(307, { location: '/target' }).end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    base: `http://127.0.0.1:${server.address().port}`,
+    sleep: async () => {},
+  })
+  await assert.rejects(client.currentDeployment('web'), CloudflareApiError)
+  await assert.rejects(client.create('kv', 'name'), CloudflareApiError)
+  assert.equal(hits.length, 2)
+  assert.ok(!hits.includes('/target'))
+})
+
+/** 依次返回 `pages`（超出后一直返回最后一页），记录查询串。 */
+function paged(pages) {
+  const queries = []
+  const client = createCloudflareApi({
+    token: 'tok',
+    accountId: 'acct',
+    fetch: async (input) => {
+      queries.push(new URL(input).searchParams)
+      return Response.json(pages[Math.min(queries.length, pages.length) - 1])
+    },
+  })
+  return { client, queries }
+}
+const named = (name) => ({ id: name, title: name, name, queue_id: name, queue_name: name })
+const page = (names, result_info) => ({ success: true, result: names.map(named), result_info })
+
+test('总数或总页数说明还有时，短页也继续读；对不上算读取失败', async () => {
+  for (const kind of ['kv', 'queue', 'hyperdrive']) {
+    const short = paged([page(['a'], { total_count: 2 }), page(['b'], { total_count: 2 })])
+    assert.equal((await short.client.list(kind)).length, 2)
+    for (const pages of [
+      [page([], { total_count: 1 })],
+      [page(['a'], { total_count: 2 }), page([], { total_count: 2 })],
+      [page(['a'], { total_count: 2 }), page([], { total_count: 1 })],
+      [page(['a', 'b'], { total_count: 1 })],
+      // 第二页又把第一页发了一遍
+      [page(['a'], { total_count: 2 })],
+      [page(['a'], { page: 1, total_count: 2 })],
+      [page([], { page: 2 })],
+      [page([], { total_count: '2' })],
+      [page([], { per_page: 5_000 })],
+      [page([], [])],
+    ])
+      await assert.rejects(paged(pages).client.list(kind), /列表失败：分页/, JSON.stringify(pages))
+    // 官方文档里分页信息是可选的：没有时读到不满一页为止
+    assert.equal((await paged([page(['a'])]).client.list(kind)).length, 1)
+  }
+  await assert.rejects(paged([page([], { total_pages: 2 })]).client.list('queue'), /分页不完整/)
+  const full = Array.from({ length: 100 }, (_, i) => `n${i}`)
+  assert.equal((await paged([page(full), page(['x'])]).client.list('hyperdrive')).length, 101)
+})
+
+test('R2 只看游标：空页也继续读，游标不动或认不出算读取失败', async () => {
+  const buckets = (names, result_info) => ({
+    success: true,
+    result: { buckets: names.map((name) => ({ name })) },
+    result_info,
+  })
+  const { client, queries } = paged([
+    buckets([], { cursor: 'one', total_count: 9 }),
+    buckets(['a'], { cursor: 'two' }),
+    buckets(['b'], { total_count: 9 }),
+  ])
+  assert.deepEqual(
+    (await client.list('r2')).map((item) => item.name),
+    ['a', 'b'],
+  )
+  assert.deepEqual(
+    queries.map((query) => query.get('cursor')),
+    [null, 'one', 'two'],
+  )
+  const full = Array.from({ length: 1_000 }, (_, i) => `n${i}`)
+  for (const pages of [
+    [buckets([], { cursor: 'one' })],
+    [buckets(['a'], { cursor: 'one' }), buckets(['a'])],
+    [buckets([], { cursor: 7 })],
+    [buckets(full)],
+  ])
+    await assert.rejects(paged(pages).client.list('r2'), /R2 列表失败：分页/)
 })

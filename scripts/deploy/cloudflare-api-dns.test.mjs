@@ -527,3 +527,56 @@ describe('DoH 轮询', () => {
     assert.ok(cloudflare.calls.every((call) => call.service === 'doh'))
   })
 })
+
+describe('Cloudflare DNS 客户端的读取重发与残缺内容', () => {
+  const value = 'google-site-verification=abcdefgh'
+  const ensure = async (fetch) => {
+    const api = createCloudflareDnsApi({ token: TOKEN, fetch, sleep: async () => {} })
+    const zone = await api.findZone('example.org')
+    return api.ensureRecord(zone, { type: 'TXT', name: 'example.org', value })
+  }
+
+  it('读取断线重发，新增记录断线只发一次', async () => {
+    for (const dropped of ['GET', 'POST']) {
+      const net = combineFetch(fakeCloudflareDns())
+      const sent = []
+      const run = ensure(async (input, init) => {
+        sent.push(init.method)
+        if (init.method === dropped && sent.filter((item) => item === dropped).length === 1)
+          throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+        return net.fetch(input, init)
+      })
+      if (dropped === 'GET') {
+        assert.equal((await run).created, true)
+        assert.deepEqual(sent, ['GET', 'GET', 'GET', 'POST'])
+      } else {
+        await assert.rejects(run, /ECONNRESET/)
+        assert.deepEqual(sent, ['GET', 'GET', 'POST'])
+      }
+    }
+  })
+
+  it('zone 或记录清单残缺时算读取失败，不改用上一级 zone，也不新增记录', async () => {
+    for (const path of ['/zones', `/zones/${ZONE_ID}/dns_records`])
+      for (const body of [
+        '',
+        '{"success":true}',
+        '{"success":true,"result":{}}',
+        '{"success":true,"result":[{}]}',
+        '{"success":true,"result":[],"result_info":{"page":1,"total_count":1}}',
+      ]) {
+        const net = combineFetch(fakeCloudflareDns())
+        const methods = []
+        await assert.rejects(
+          ensure(async (input, init) => {
+            methods.push(init.method)
+            return new URL(input).pathname.endsWith(path)
+              ? new Response(body)
+              : net.fetch(input, init)
+          }),
+          CloudflareApiError,
+        )
+        assert.deepEqual(methods, path === '/zones' ? ['GET'] : ['GET', 'GET'])
+      }
+  })
+})
